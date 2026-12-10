@@ -6,11 +6,20 @@ import { CLOUD_TIMEOUT_MS, fetchWithTimeout } from '../transport.js';
 import { streamGeminiContent } from '../streaming.js';
 import { createTextSnipMessage } from '../text-utils.js';
 
+const VALID_GEMINI_MODEL_PATTERN = /^[a-zA-Z0-9._-]+$/;
+
 class GeminiService extends AbstractAIService {
     constructor(apiKey, modelName, interactionMode, customPrompt, customModes) {
         super(apiKey, modelName, interactionMode, customPrompt, customModes);
         this.actualModel = normalizeProviderScopedModelName(modelName);
-        this.baseUrl = `https://generativelanguage.googleapis.com/v1beta/models/${this.actualModel}:generateContent`;
+        if (
+            typeof this.actualModel !== 'string' ||
+            !VALID_GEMINI_MODEL_PATTERN.test(this.actualModel) ||
+            this.actualModel.includes('..')
+        ) {
+            throw new Error('Invalid Gemini model ID.');
+        }
+        this.baseUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(this.actualModel)}:generateContent`;
     }
 
     async chat(messages, signal = null, onDelta = null) {
@@ -38,8 +47,11 @@ class GeminiService extends AbstractAIService {
                 msg.content.forEach(item => {
                     if (item.type === 'text') parts.push({ text: item.text });
                     else if (item.type === 'image_url') {
-                        const base64 = item.image_url.url.split(',')[1];
-                        parts.push({ inline_data: { mime_type: "image/jpeg", data: base64 } });
+                        const imageUrl = item.image_url?.url || '';
+                        const mimeMatch = imageUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+                        const mimeType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+                        const base64 = imageUrl.includes(',') ? imageUrl.split(',')[1] : imageUrl;
+                        parts.push({ inline_data: { mime_type: mimeType, data: base64 } });
                     }
                 });
             } else {

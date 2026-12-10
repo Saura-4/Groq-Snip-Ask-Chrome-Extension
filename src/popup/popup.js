@@ -16,6 +16,8 @@ import {
 } from '../background/models/models-config.js';
 import { OPENAI_COMPATIBLE_PROVIDERS } from '../background/models/provider-registry.js';
 import { CONTENT_SCRIPT_FILES, isRestrictedPage } from '../background/core/content-script-files.js';
+import { cleanupDisabledProviderKeys, revokeOllamaHostPermissions } from '../background/core/key-cleanup.js';
+import { isValidOllamaHost } from '../background/ai/providers/ollama.js';
 import { getMissingConfigMessage } from './modules/model-validation.js';
 import {
   getProvidersToShow,
@@ -28,7 +30,8 @@ import {
   populateModesList,
   validateModeInput
 } from './modules/popup-modes.js';
-import { showToast, confirmDialog } from './modules/popup-dialogs.js';
+import { showToast, confirmDialog, openIssueReportModal } from './modules/popup-dialogs.js';
+import { loadSponsorSlot } from './modules/popup-sponsor.js';
 
 // --- DEFAULT DATA ---
 const DEFAULT_MODES = [
@@ -54,6 +57,7 @@ const API_KEY_CONFIG = {
 const PROVIDER_STORAGE_KEYS = Object.values(API_KEY_CONFIG).map(config => config.storageKey);
 const DEFAULT_MODEL = 'groq:auto';
 const DEFAULT_MODE = 'default';
+const WEBSITE_URL = 'https://sauravchourasia.me';
 
 // --- STATE ---
 let editingModeId = null;
@@ -75,6 +79,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     const manifest = chrome.runtime.getManifest();
     versionEl.textContent = `v${manifest.version}`;
   }
+
+  // Load optional remote sponsor slot (renders from 12h cache when available)
+  void loadSponsorSlot();
 });
 
 // --- GUEST MODE CHECK ---
@@ -168,15 +175,15 @@ async function initializeDefaults() {
 
 // --- LOAD SETTINGS ---
 async function loadSettings() {
+  // Check and cleanup old keys before loading provider credential state
+  await checkKeyCleanup();
+  await checkGuestStatus();
+
   const result = await chrome.storage.local.get([
     'customModes', 'enabledProviders', 'enabledModels', 'selectedModel', 'selectedMode',
     ...PROVIDER_STORAGE_KEYS, 'customPrompt',
     'providerHiddenSince', 'hideContextMenu', 'hiddenModels'
   ]);
-
-  // Check and cleanup old keys
-  await checkKeyCleanup(result.enabledProviders || DEFAULT_PROVIDERS, result.providerHiddenSince || {});
-  await checkGuestStatus();
 
   // Load providers into settings panel
   loadProviderToggles(result.enabledProviders || DEFAULT_PROVIDERS);
@@ -187,12 +194,13 @@ async function loadSettings() {
     result.enabledModels || getDefaultEnabledModels()
   );
 
-  // Load models based on enabled providers and enabled models
+  // Load models based on enabled providers and configured credentials
   await loadModels(
     result.enabledProviders || DEFAULT_PROVIDERS,
     result.enabledModels || getDefaultEnabledModels(),
     result.hiddenModels || {},
-    result.selectedModel
+    result.selectedModel,
+    result
   );
 
   // Load API key inputs based on enabled providers
@@ -203,9 +211,6 @@ async function loadSettings() {
 
   // Load modes list in settings
   loadModesList(result.customModes || DEFAULT_MODES);
-
-  // Show provider hint if only Groq enabled
-  updateProviderHint(result.enabledProviders || DEFAULT_PROVIDERS);
 
   // Load context menu visibility setting
   const hideContextMenuToggle = document.getElementById('hideContextMenu');
@@ -240,20 +245,42 @@ function renderRegistryProviderRows() {
     info.className = 'provider-info';
 
     const logo = document.createElement('span');
-    logo.className = 'provider-logo provider-logo-text';
+    logo.className = `provider-logo provider-logo-${config.id}`;
     logo.setAttribute('aria-hidden', 'true');
-    logo.textContent = config.badge;
+    if (config.logoPath) {
+      const img = document.createElement('img');
+      img.src = config.logoPath;
+      img.alt = '';
+      img.draggable = false;
+      img.onerror = () => {
+        logo.className = 'provider-logo provider-logo-text';
+        logo.textContent = config.badge;
+      };
+      logo.appendChild(img);
+    } else {
+      logo.classList.add('provider-logo-text');
+      logo.textContent = config.badge;
+    }
     info.appendChild(logo);
 
     const details = document.createElement('div');
     details.className = 'provider-details';
+    const nameRow = document.createElement('span');
+    nameRow.className = 'provider-name-row';
     const name = document.createElement('span');
     name.className = 'provider-name';
     name.textContent = config.label;
+    nameRow.appendChild(name);
+    if (config.beta === true) {
+      const betaBadge = document.createElement('span');
+      betaBadge.className = 'provider-beta-badge';
+      betaBadge.textContent = 'Beta';
+      nameRow.appendChild(betaBadge);
+    }
     const desc = document.createElement('span');
     desc.className = 'provider-desc';
     desc.textContent = config.description;
-    details.append(name, desc);
+    details.append(nameRow, desc);
     info.appendChild(details);
 
     if (config.dashboardUrl) {
@@ -308,18 +335,26 @@ function loadProviderToggles(enabledProviders) {
 // Lightweight refresh that only updates models dropdown without recreating inputs
 // Used when guest mode status changes during typing to avoid losing input focus
 async function refreshModelsOnly() {
-  const result = await chrome.storage.local.get(['enabledProviders', 'enabledModels', 'hiddenModels', 'selectedModel']);
+  const result = await chrome.storage.local.get([
+    'enabledProviders',
+    'enabledModels',
+    'hiddenModels',
+    'selectedModel',
+    ...PROVIDER_STORAGE_KEYS
+  ]);
   await loadModels(
     result.enabledProviders || DEFAULT_PROVIDERS,
     result.enabledModels || getDefaultEnabledModels(),
     result.hiddenModels || {},
-    result.selectedModel
+    result.selectedModel,
+    result
   );
 }
 
-async function loadModels(enabledProviders, enabledModels, hiddenModels, selectedModel) {
+async function loadModels(enabledProviders, enabledModels, hiddenModels, selectedModel, credentialStorage = null) {
   const modelSelect = document.getElementById('modelSelect');
-  const providersToShow = getProvidersToShow(enabledProviders, isGuestModeActive, GUEST_MODE_PROVIDERS);
+  const resolvedStorage = credentialStorage || await chrome.storage.local.get(PROVIDER_STORAGE_KEYS);
+  const providersToShow = getProvidersToShow(enabledProviders, isGuestModeActive, GUEST_MODE_PROVIDERS, resolvedStorage);
   const customSavedModels = await getCustomSavedModels();
   const mergedModels = getMergedModelsWithCustom(ALL_MODELS, customSavedModels);
 
@@ -458,73 +493,157 @@ async function loadModelsList(enabledProviders, enabledModels) {
   });
 }
 
+function maskSavedKeyPlaceholder(basePlaceholder, rawKey) {
+  const providerLabel = basePlaceholder.split('(')[0].trim();
+  const trimmed = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (!trimmed) return basePlaceholder;
+  const suffix = trimmed.length >= 8 ? `••••${trimmed.slice(-4)}` : '••••';
+  return `${providerLabel} saved (${suffix})`;
+}
+
 function loadApiKeyInputs(enabledProviders, savedValues) {
   const container = document.getElementById('apiKeyInputs');
   container.innerHTML = '';
 
   for (const [provider, config] of Object.entries(API_KEY_CONFIG)) {
-    if (enabledProviders[provider]) {
-      const input = document.createElement('input');
-      input.type = config.type;
-      input.id = config.id;
+    if (!enabledProviders[provider]) continue;
+
+    const isSecret = config.type === 'password';
+    const rawSavedValue = typeof savedValues[config.storageKey] === 'string'
+      ? savedValues[config.storageKey].trim()
+      : '';
+    let hasSavedValue = rawSavedValue.length > 0;
+
+    const row = document.createElement('div');
+    row.className = 'api-key-row';
+
+    const input = document.createElement('input');
+    input.type = config.type;
+    input.id = config.id;
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+
+    if (isSecret) {
+      // Never populate saved API keys back into the popup DOM.
+      input.value = '';
+      input.placeholder = hasSavedValue
+        ? maskSavedKeyPlaceholder(config.placeholder, rawSavedValue)
+        : config.placeholder;
+      if (hasSavedValue) {
+        input.classList.add('is-saved');
+      }
+    } else {
       input.placeholder = config.placeholder;
-      input.style.marginBottom = '6px';
-      input.value = savedValues[config.storageKey] || '';
+      input.value = rawSavedValue;
+    }
 
-      let debounceTimer = null;
-      let lastSavedValue = input.value.trim();
-      const saveApiKeyUpdate = async () => {
-        const value = input.value.trim();
-        if (value === lastSavedValue) {
-          return;
-        }
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'clear-key-btn';
+    clearBtn.textContent = 'Clear';
+    clearBtn.title = `Clear ${config.id}`;
+    clearBtn.style.display = hasSavedValue ? '' : 'none';
 
-        if (provider === 'ollama' && value) {
-          let originPattern;
-          try {
-            const host = new URL(value);
-            if (!['http:', 'https:'].includes(host.protocol)) throw new Error('Unsupported protocol');
-            originPattern = `${host.protocol}//${host.hostname}/*`;
-          } catch {
-            showToast('Enter a valid HTTP or HTTPS Ollama URL.', 'error');
+    let debounceTimer = null;
+    let lastSavedValue = isSecret ? '' : rawSavedValue;
+
+    const syncSavedState = (savedSecret) => {
+      hasSavedValue = Boolean(savedSecret);
+      clearBtn.style.display = hasSavedValue ? '' : 'none';
+      if (isSecret) {
+        input.value = '';
+        input.placeholder = hasSavedValue
+          ? maskSavedKeyPlaceholder(config.placeholder, savedSecret)
+          : config.placeholder;
+        input.classList.toggle('is-saved', hasSavedValue);
+        lastSavedValue = '';
+      }
+    };
+
+    const saveApiKeyUpdate = async () => {
+      const value = input.value.trim();
+
+      if (isSecret && !value) {
+        // Leaving a masked input empty does not wipe an already-saved key;
+        // users clear keys explicitly via the Clear button.
+        return;
+      }
+
+      if (!isSecret && value === lastSavedValue) {
+        return;
+      }
+
+      if (provider === 'ollama') {
+        if (value) {
+          const validation = isValidOllamaHost(value);
+          if (!validation.valid) {
+            showToast(validation.reason || 'Enter a valid HTTP or HTTPS Ollama URL.', 'error');
             return;
           }
 
+          const host = new URL(value);
+          const originPattern = `${host.protocol}//${host.hostname}/*`;
           const granted = await chrome.permissions.request({ origins: [originPattern] });
           if (!granted) {
             showToast('Snip & Ask needs access to that Ollama host before it can connect.', 'error');
             return;
           }
+        } else if (lastSavedValue) {
+          await revokeOllamaHostPermissions(lastSavedValue);
         }
+      }
 
-        const wasGuestMode = isGuestModeActive;
+      if (value) {
         await chrome.storage.local.set({ [config.storageKey]: value });
+      } else {
+        await chrome.storage.local.remove([config.storageKey]);
+      }
+
+      if (isSecret) {
+        syncSavedState(value);
+      } else {
         lastSavedValue = value;
+        hasSavedValue = value.length > 0;
+        clearBtn.style.display = hasSavedValue ? '' : 'none';
+      }
 
-        await checkGuestStatus();
+      await checkGuestStatus();
+      await refreshModelsOnly();
+    };
 
-        if (wasGuestMode !== isGuestModeActive) {
-          await refreshModelsOnly();
-        }
-      };
+    clearBtn.addEventListener('click', async () => {
+      clearTimeout(debounceTimer);
+      if (provider === 'ollama' && lastSavedValue) {
+        await revokeOllamaHostPermissions(lastSavedValue);
+      }
+      await chrome.storage.local.remove([config.storageKey]);
+      input.value = '';
+      if (!isSecret) {
+        lastSavedValue = '';
+      }
+      syncSavedState('');
+      await checkGuestStatus();
+      await refreshModelsOnly();
+      showToast('API key removed.');
+    });
 
-      input.addEventListener('input', () => {
-        clearTimeout(debounceTimer);
-        debounceTimer = setTimeout(() => {
-          void saveApiKeyUpdate();
-        }, 500);
-      });
-      input.addEventListener('change', () => {
-        clearTimeout(debounceTimer);
+    input.addEventListener('input', () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
         void saveApiKeyUpdate();
-      });
-      input.addEventListener('blur', () => {
-        clearTimeout(debounceTimer);
-        void saveApiKeyUpdate();
-      });
+      }, 500);
+    });
+    input.addEventListener('change', () => {
+      clearTimeout(debounceTimer);
+      void saveApiKeyUpdate();
+    });
+    input.addEventListener('blur', () => {
+      clearTimeout(debounceTimer);
+      void saveApiKeyUpdate();
+    });
 
-      container.appendChild(input);
-    }
+    row.append(input, clearBtn);
+    container.appendChild(row);
   }
 
   if (container.children.length === 0) {
@@ -567,36 +686,9 @@ function loadModesList(modes) {
   });
 }
 
-function updateProviderHint(enabledProviders) {
-  const hint = document.getElementById('providerHint');
-  const enabledCount = Object.values(enabledProviders).filter(v => v).length;
-
-  if (enabledCount <= 1) {
-    hint.classList.remove('hidden');
-  } else {
-    hint.classList.add('hidden');
-  }
-}
-
 // --- KEY CLEANUP ---
-async function checkKeyCleanup(enabledProviders, hiddenSince) {
-  const now = Date.now();
-  const SEVEN_DAYS = 7 * 24 * 60 * 60 * 1000;
-  const keysToDelete = [];
-
-  for (const [provider, config] of Object.entries(API_KEY_CONFIG)) {
-    if (!enabledProviders[provider] && hiddenSince[provider]) {
-      if (now - hiddenSince[provider] > SEVEN_DAYS) {
-        keysToDelete.push(config.storageKey);
-        delete hiddenSince[provider];
-      }
-    }
-  }
-
-  if (keysToDelete.length > 0) {
-    await chrome.storage.local.remove(keysToDelete);
-    await chrome.storage.local.set({ providerHiddenSince: hiddenSince });
-  }
+async function checkKeyCleanup() {
+  await cleanupDisabledProviderKeys();
 }
 
 async function trackProviderHidden(provider, isEnabled) {
@@ -614,20 +706,28 @@ async function trackProviderHidden(provider, isEnabled) {
   await chrome.storage.local.set({ providerHiddenSince: hiddenSince });
 }
 
+function openSettingsPanel(tabName = null) {
+  // Clear forced inline dimensions from previous close so panel can expand
+  document.documentElement.style.width = '';
+  document.documentElement.style.height = '';
+  document.body.style.width = '';
+  document.body.style.height = '';
+  document.body.style.minWidth = '';
+  document.body.style.minHeight = '';
+
+  document.getElementById('settingsPanel').classList.add('open');
+  document.body.classList.add('settings-open');
+
+  if (tabName) {
+    document.querySelector(`.tab-btn[data-tab="${tabName}"]`)?.click();
+  }
+}
+
 // --- EVENT LISTENERS ---
 function setupEventListeners() {
   // Settings panel toggle
   document.getElementById('openSettingsBtn').addEventListener('click', () => {
-    // Clear forced inline dimensions from previous close so panel can expand
-    document.documentElement.style.width = '';
-    document.documentElement.style.height = '';
-    document.body.style.width = '';
-    document.body.style.height = '';
-    document.body.style.minWidth = '';
-    document.body.style.minHeight = '';
-
-    document.getElementById('settingsPanel').classList.add('open');
-    document.body.classList.add('settings-open');
+    openSettingsPanel();
   });
 
   document.getElementById('closeSettingsBtn').addEventListener('click', () => {
@@ -636,26 +736,13 @@ function setupEventListeners() {
     
     // Explicitly force html and body to shrink, as Chrome popups 
     // often ignore CSS-based shrinking (e.g. when setting style.width = '')
-    document.documentElement.style.width = '340px';
-    document.body.style.width = '340px';
-    document.body.style.minWidth = '340px';
+    document.documentElement.style.width = '380px';
+    document.body.style.width = '380px';
+    document.body.style.minWidth = '380px';
     
     document.documentElement.style.height = 'auto';
     document.body.style.height = 'auto';
     document.body.style.minHeight = '400px';
-  });
-
-  // Provider hint link
-  document.getElementById('enableMoreProviders')?.addEventListener('click', () => {
-    document.documentElement.style.width = '';
-    document.documentElement.style.height = '';
-    document.body.style.width = '';
-    document.body.style.height = '';
-    document.body.style.minWidth = '';
-    document.body.style.minHeight = '';
-
-    document.getElementById('settingsPanel').classList.add('open');
-    document.body.classList.add('settings-open');
   });
 
   // Tabs
@@ -783,7 +870,9 @@ function setupEventListeners() {
       danger: true
     });
     if (confirmed) {
+      const stored = await chrome.storage.local.get(['ollamaHost']);
       await chrome.storage.local.remove(PROVIDER_STORAGE_KEYS);
+      await revokeOllamaHostPermissions(stored.ollamaHost || null);
       showToast('All API keys have been cleared.');
       await loadSettings(); // Reload to clear the input fields
     }
@@ -796,9 +885,9 @@ function setupEventListeners() {
   });
 
   // Contact links
-  document.getElementById('linkedinLink')?.addEventListener('click', (e) => {
+  document.getElementById('websiteLink')?.addEventListener('click', (e) => {
     e.preventDefault();
-    chrome.tabs.create({ url: 'https://www.linkedin.com/in/saurav-chourasia/' });
+    chrome.tabs.create({ url: WEBSITE_URL });
   });
 
   document.getElementById('discordLink')?.addEventListener('click', (e) => {
@@ -811,12 +900,13 @@ function setupEventListeners() {
     chrome.tabs.create({ url: 'https://github.com/Saura-4' });
   });
 
-  // Groq API keys links (Providers tab and General tab)
-  document.getElementById('groqKeysLink')?.addEventListener('click', (e) => {
+  document.getElementById('linkedinLink')?.addEventListener('click', (e) => {
     e.preventDefault();
-    chrome.tabs.create({ url: 'https://console.groq.com/keys' });
+    chrome.tabs.create({ url: 'https://www.linkedin.com/in/saurav-chourasia/' });
   });
-  document.getElementById('groqKeysLinkGeneral')?.addEventListener('click', (e) => {
+
+  // Groq API keys link (Providers tab)
+  document.getElementById('groqKeysLink')?.addEventListener('click', (e) => {
     e.preventDefault();
     chrome.tabs.create({ url: 'https://console.groq.com/keys' });
   });
@@ -847,10 +937,7 @@ function setupEventListeners() {
   // Support Button (Footer)
   document.getElementById('supportBtn')?.addEventListener('click', (e) => {
     e.preventDefault();
-    document.getElementById('settingsPanel').classList.add('open');
-    document.body.classList.add('settings-open');
-    // Switch to General tab
-    document.querySelector('.tab-btn[data-tab="general"]').click();
+    openSettingsPanel('general');
     // Scroll to support section
     setTimeout(() => {
       const supportSection = document.querySelector('.settings-section:last-child');
@@ -924,14 +1011,57 @@ function setupEventListeners() {
     });
   }
 
-  // Guest mode key links
-  document.getElementById('getOwnKeyLink')?.addEventListener('click', (e) => {
+  // Guest mode BYOK nudge opens the Providers tab in Settings
+  const openProvidersTab = (e) => {
     e.preventDefault();
-    chrome.tabs.create({ url: 'https://console.groq.com/keys' });
+    openSettingsPanel('providers');
+  };
+  document.getElementById('getOwnKeyLink')?.addEventListener('click', openProvidersTab);
+  document.getElementById('guestBanner')?.addEventListener('click', (e) => {
+    if (e.target?.closest('#getOwnKeyLink')) return;
+    openProvidersTab(e);
+  });
+  document.getElementById('guestBanner')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      openProvidersTab(e);
+    }
   });
   document.getElementById('getDemoKeyLink')?.addEventListener('click', (e) => {
     e.preventDefault();
     chrome.tabs.create({ url: 'https://console.groq.com/keys' });
+  });
+
+  // Report an issue modal
+  document.getElementById('reportIssueBtn')?.addEventListener('click', async () => {
+    const sent = await openIssueReportModal({
+      onFetchPreview: async ({ category, userNote }) => {
+        const res = await chrome.runtime.sendMessage({
+          action: 'GET_REPORT_PREVIEW',
+          report: {
+            type: 'issue',
+            category,
+            userNote,
+            source: 'popup-issue'
+          }
+        });
+        return res?.success ? res.preview : null;
+      },
+      onSubmit: async ({ category, userNote }) => {
+        return chrome.runtime.sendMessage({
+          action: 'REPORT_ERROR',
+          report: {
+            type: 'issue',
+            category,
+            userNote,
+            source: 'popup-issue'
+          }
+        });
+      }
+    });
+
+    if (sent) {
+      showToast('Report sent — thank you!');
+    }
   });
 }
 

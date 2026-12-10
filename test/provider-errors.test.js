@@ -14,9 +14,7 @@ const GUEST_MODEL_ALLOWLIST = new Set([
     'groq:auto',
     'openai/gpt-oss-20b',
     'openai/gpt-oss-120b',
-    'qwen/qwen3.8-27b',
-    'groq/compound-mini',
-    'groq/compound'
+    'qwen/qwen3.8-27b'
 ]);
 
 test('guest resolution never emits a model the worker would reject', () => {
@@ -46,7 +44,7 @@ test('guest resolution never emits a model the worker would reject', () => {
 test('guest resolution still passes through real Groq guest models', () => {
     assert.equal(resolveGuestModel('groq:auto', 'groq:auto'), 'groq:auto');
     assert.equal(resolveGuestModel('openai/gpt-oss-20b', 'groq:auto'), 'openai/gpt-oss-20b');
-    assert.equal(resolveGuestModel('groq/compound', 'groq:auto'), 'groq/compound');
+    assert.equal(resolveGuestModel('qwen/qwen3.8-27b', 'groq:auto'), 'qwen/qwen3.8-27b');
 });
 
 test('out-of-credit responses are reported as billing, not as a bad key', () => {

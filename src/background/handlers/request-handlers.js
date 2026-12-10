@@ -7,11 +7,20 @@ import { getProviderConfigForModel, getProviderStorageKeys } from '../models/pro
 import { buildGuestRequestPayload, buildGuestSystemPrompt } from '../guest/request.js';
 import { parseGuestResponse } from '../guest/response.js';
 import { getStorage } from '../core/storage.js';
+import { redactSecrets } from '../ai/errors.js';
 
 const GUEST_TEXT_LIMIT = 4000;
 
 // Storage keys every handler must load to resolve a credential for any model.
 const PROVIDER_STORAGE_KEYS = ['groqKey', 'geminiKey', 'openaiKey', 'openrouterKey', 'ollamaHost', ...getProviderStorageKeys()];
+const SECRET_CREDENTIAL_KEYS = PROVIDER_STORAGE_KEYS.filter((key) => key !== 'ollamaHost');
+
+function collectSecretCredentials(storage) {
+    if (!storage || typeof storage !== 'object') return [];
+    return SECRET_CREDENTIAL_KEYS
+        .map((key) => storage[key])
+        .filter((value) => typeof value === 'string' && value.trim().length > 0);
+}
 
 /**
  * Which credential a model needs, and whether Guest Mode can serve it at all.
@@ -89,13 +98,14 @@ function getBudgetedMessages(messages, modelName, mode) {
 }
 
 export async function handleCustomModelValidation(request, sendResponse, signal) {
+    let storage = null;
     try {
         const modelName = request.model;
         if (!modelName) {
             throw new Error('Missing model for validation.');
         }
 
-        const storage = await getStorage([
+        storage = await getStorage([
             'customModes',
             'customPrompt',
             'selectedMode',
@@ -120,20 +130,28 @@ export async function handleCustomModelValidation(request, sendResponse, signal)
     } catch (error) {
         sendResponse({
             success: false,
-            error: error.message || String(error)
+            error: redactSecrets(error?.message || String(error), collectSecretCredentials(storage))
         });
     }
 }
 
+function hasImageContent(messages) {
+    return Array.isArray(messages) && messages.some(
+        (msg) => Array.isArray(msg?.content) && msg.content.some((part) => part?.type === 'image_url')
+    );
+}
+
 export async function handleContinueChat(request, sendResponse, signal, onDelta = null) {
+    let storage = null;
     try {
-        const storage = await getStorage([
+        storage = await getStorage([
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
             'customModes', ...PROVIDER_STORAGE_KEYS
         ]);
 
         const modelName = request.model || storage.selectedModel;
         const isGroq = isGroqModel(modelName);
+        const history = Array.isArray(request.history) ? request.history : [];
 
         if (isGroq && !storage.groqKey && isGuestConfigured()) {
             const parallelCount = request.parallelCount ?? 1;
@@ -141,7 +159,7 @@ export async function handleContinueChat(request, sendResponse, signal, onDelta 
             const systemPrompt = buildGuestSystemPrompt(mode, storage);
             const messagesWithSystem = [
                 { role: 'system', content: systemPrompt },
-                ...request.history
+                ...history
             ];
 
             const guestRequest = buildGuestRequestPayload({
@@ -149,7 +167,8 @@ export async function handleContinueChat(request, sendResponse, signal, onDelta 
                 mode,
                 storage,
                 messages: messagesWithSystem,
-                parallelCount
+                parallelCount,
+                forceVisionFallback: hasImageContent(history) && isAutoGuestModel(modelName)
             });
 
             const guestResponse = await makeGuestRequest(guestRequest.payload, signal);
@@ -167,37 +186,48 @@ export async function handleContinueChat(request, sendResponse, signal, onDelta 
 
         const mode = request.mode || storage.selectedMode || storage.interactionMode || 'short';
         const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes);
-        const optimizedHistory = getBudgetedMessages(request.history, modelName, mode);
+        const optimizedHistory = getBudgetedMessages(history, modelName, mode);
         const result = await aiService.chat(optimizedHistory, signal, typeof onDelta === 'function' ? onDelta : null);
-        sendResponse({ success: true, answer: result.text, model: modelName, responseModel: result.model, tokenUsage: result.tokenUsage, usedOCR: request.usedOCR === true });
+        sendResponse({
+            success: true,
+            answer: result.text,
+            model: modelName,
+            responseModel: result.model,
+            selectedModel: modelName,
+            tokenUsage: result.tokenUsage,
+            usedOCR: request.usedOCR === true
+        });
     } catch (error) {
-        sendResponse({ success: false, error: error.message });
+        sendResponse({ success: false, error: redactSecrets(error?.message || String(error), collectSecretCredentials(storage)) });
     }
 }
 
 export async function handleProviderConfigCheck(request, sendResponse) {
+    let storage = null;
     try {
-        const storage = await getStorage([...PROVIDER_STORAGE_KEYS, 'selectedModel', 'selectedMode', 'interactionMode']);
+        storage = await getStorage([...PROVIDER_STORAGE_KEYS, 'enabledProviders', 'selectedModel', 'selectedMode', 'interactionMode']);
         const requestedModel = request.model || storage.selectedModel || GUEST_DEFAULT_MODEL;
         const modelName = requestedModel;
         const currentMode = storage.selectedMode || storage.interactionMode || 'short';
+        const inGuestMode = await isGuestMode(storage);
 
         const requirement = getProviderRequirement(modelName);
         const providerName = requirement.isHost ? 'Ollama Host' : `${requirement.label} Key`;
         const isConfigured = requirement.guestCapable
-            ? (!!storage[requirement.storageKey] || isGuestConfigured())
+            ? (!!storage[requirement.storageKey] || (inGuestMode && isGuestConfigured()))
             : !!storage[requirement.storageKey];
 
         sendResponse({
             success: true,
             isConfigured,
+            isGuestMode: inGuestMode,
             providerName,
             model: modelName,
             selectedModel: requestedModel,
             mode: currentMode
         });
     } catch (error) {
-        sendResponse({ success: false, error: error.message });
+        sendResponse({ success: false, error: redactSecrets(error?.message || String(error), collectSecretCredentials(storage)) });
     }
 }
 
@@ -212,34 +242,40 @@ export async function handleGuestStatusCheck(sendResponse) {
             defaultModel: GUEST_DEFAULT_MODEL
         });
     } catch (error) {
-        sendResponse({ success: false, error: error.message });
+        sendResponse({ success: false, error: redactSecrets(error?.message || String(error)) });
     }
 }
 
 export async function handleChatWindowModels(sendResponse) {
     try {
-        const storage = await getStorage(['enabledProviders', 'enabledModels', 'hiddenModels']);
-        const { isGuestMode: inGuestMode } = await checkGuestModeStatus();
+        const storage = await getStorage([
+            'enabledProviders',
+            'enabledModels',
+            'hiddenModels',
+            ...PROVIDER_STORAGE_KEYS
+        ]);
+        const { isGuestMode: inGuestMode } = await checkGuestModeStatus(storage);
         const enabledProviders = storage.enabledProviders || { groq: true };
         const enabledModels = storage.enabledModels || {};
         const hiddenModels = storage.hiddenModels || {};
-        const models = await getChatWindowModels(enabledProviders, enabledModels, hiddenModels, inGuestMode);
+        const models = await getChatWindowModels(enabledProviders, enabledModels, hiddenModels, inGuestMode, storage);
 
         sendResponse({ success: true, models, isGuestMode: inGuestMode });
     } catch (error) {
-        sendResponse({ success: false, error: error.message, models: [] });
+        sendResponse({ success: false, error: redactSecrets(error?.message || String(error)), models: [] });
     }
 }
 
 export async function handleAIRequest(inputContent, type, explicitModel, sendResponse, ocrConfidence, explicitMode, signal = null, sourceBase64Image = null) {
+    let storage = null;
     try {
-        const storage = await getStorage([
+        storage = await getStorage([
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
-            'customModes', ...PROVIDER_STORAGE_KEYS
+            'customModes', 'enabledProviders', ...PROVIDER_STORAGE_KEYS
         ]);
         const mode = explicitMode || storage.selectedMode || storage.interactionMode || 'short';
         const requestedModelName = explicitModel || storage.selectedModel || GUEST_DEFAULT_MODEL;
-        const inGuestMode = await isGuestMode();
+        const inGuestMode = await isGuestMode(storage);
         const modelName = requestedModelName;
         const usedOCR = type === 'text' && Boolean(sourceBase64Image);
 
@@ -303,6 +339,7 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
             success: true,
             answer: result.answer,
             model: modelName,
+            selectedModel: requestedModelName,
             responseModel: result.model,
             tokenUsage: result.tokenUsage,
             initialUserMessage: result.initialUserMessage,
@@ -311,19 +348,20 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
             base64Image: sourceBase64Image || (type === 'image' ? inputContent : null)
         });
     } catch (error) {
-        sendResponse({ success: false, error: error.message || String(error) });
+        sendResponse({ success: false, error: redactSecrets(error?.message || String(error), collectSecretCredentials(storage)) });
     }
 }
 
 export async function handleMultiImageRequest(images, explicitModel, textContext, sendResponse, explicitMode, signal = null, onDelta = null) {
+    let storage = null;
     try {
-        const storage = await getStorage([
+        storage = await getStorage([
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
-            'customModes', ...PROVIDER_STORAGE_KEYS
+            'customModes', 'enabledProviders', ...PROVIDER_STORAGE_KEYS
         ]);
         const mode = explicitMode || storage.selectedMode || storage.interactionMode || 'short';
         const requestedModelName = explicitModel || storage.selectedModel || GUEST_DEFAULT_MODEL;
-        const inGuestMode = await isGuestMode();
+        const inGuestMode = await isGuestMode(storage);
         const modelName = requestedModelName;
 
         if (inGuestMode) {
@@ -385,12 +423,13 @@ export async function handleMultiImageRequest(images, explicitModel, textContext
             success: true,
             answer: result.text,
             model: modelName,
+            selectedModel: requestedModelName,
             responseModel: result.model,
             tokenUsage: result.tokenUsage,
             initialUserMessage: messages[0],
             imageCount: images.length
         });
     } catch (error) {
-        sendResponse({ success: false, error: error.message || String(error) });
+        sendResponse({ success: false, error: redactSecrets(error?.message || String(error), collectSecretCredentials(storage)) });
     }
 }

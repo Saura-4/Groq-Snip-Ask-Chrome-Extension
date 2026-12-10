@@ -294,15 +294,20 @@ function isVisionModel(modelName) {
     // flag in src/background/models/provider-registry.js.
     if (lower.startsWith("cerebras:")) return false;
 
-    return lower.includes("llama-4") ||
+    return lower === "openrouter:openrouter/free" ||
+        lower.includes("openrouter/free") ||
+        lower.includes("llama-4") ||
         lower.includes("llama4") ||
+        lower.includes("qwen3.5") ||
         lower.includes("qwen3.6") ||
         lower.includes("qwen3.8") ||
         lower.includes("qwen3-vl") ||
+        lower.includes("-vl") ||
         lower.includes("vision") ||
         lower.includes("gemini") ||
         lower.includes("gemma-3") ||
         lower.includes("gemma-4") ||
+        lower.includes("gemma4") ||
         lower.includes("gpt-6") ||
         lower.includes("gpt-5") ||
         lower.includes("gpt-4o") ||
@@ -315,23 +320,38 @@ function isVisionModel(modelName) {
         lower.includes("glm-4.5v") ||
         lower.includes("glm-4.6v") ||
         lower.includes("glm-5.3-flash") ||
+        lower.includes("glm-5.4") ||
+        lower.includes("glm-5v") ||
         lower.includes("kimi-k") ||
         lower.includes("muse-spark") ||
+        lower.includes("muse-wonder") ||
         lower.includes("deepseek-flash");
 }
 
+async function getContentPrefs(keys) {
+    try {
+        const res = await chrome.runtime.sendMessage({ action: 'GET_CONTENT_PREFS', keys });
+        return res?.success && res.values ? res.values : {};
+    } catch {
+        return {};
+    }
+}
+
+async function setContentPrefs(values) {
+    try {
+        await chrome.runtime.sendMessage({ action: 'SET_CONTENT_PREFS', values });
+    } catch {
+        // Ignore preference sync errors if background is unavailable.
+    }
+}
+
 /**
- * Update local guest usage cache from server response
- * Keeps the frontend counter in sync with server-side usage
+ * Legacy no-op hook retained for callers; the Cloudflare Worker is the sole
+ * authority for Guest Mode rate limits, so usage counts are not cached locally.
  * @param {Object} guestInfo - Guest info from API response
  */
 function updateLocalGuestCache(guestInfo) {
-    if (!guestInfo) return;
-    const today = new Date().toISOString().split('T')[0];
-    chrome.storage.local.set({
-        guestUsageCount: guestInfo.usage,
-        guestUsageDate: today
-    });
+    void guestInfo;
 }
 
 /**
@@ -434,13 +454,26 @@ function sanitizeModelText(rawText) {
 }
 
 /**
- * Show an error toast notification with smart action buttons
+ * Show an error toast notification with optional privacy-safe error reporting.
  * @param {string} message - Error message to display
+ * @param {Object} [options]
+ * @param {boolean} [options.reportable=true]
+ * @param {boolean} [options.autoExpand=false]
+ * @param {string} [options.source='toast']
+ * @param {string|null} [options.model=null]
+ * @param {string|null} [options.mode=null]
  */
-function showErrorToast(message) {
+function showErrorToast(message, options = {}) {
     const existing = document.getElementById('snip-error-toast');
     if (existing) existing.remove();
     const design = getSnipAskDesign();
+    const {
+        reportable = true,
+        autoExpand = false,
+        source = 'toast',
+        model = null,
+        mode = null
+    } = options && typeof options === 'object' ? options : {};
 
     const normalizedMessage = (() => {
         if (typeof message === 'string') return message;
@@ -462,15 +495,15 @@ function showErrorToast(message) {
     toast.id = 'snip-error-toast';
     toast.style.cssText = `
         position: fixed; top: ${design.space[10]}; right: ${design.space[10]}; z-index: 2147483647;
-        padding: 15px ${design.space[10]}; background: ${design.color.surfaceHeader}; color: #f55036;
+        padding: 14px 16px; background: ${design.color.surfaceHeader}; color: #f55036;
         border: 1px solid #f55036; border-radius: ${design.radius.md};
-        font-family: 'Segoe UI', sans-serif; font-size: ${design.type.ui};
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        font-size: ${design.type.ui}; line-height: 1.4;
         box-shadow: ${design.shadow.md};
         animation: slideIn ${design.transition.entrance};
-        max-width: 350px;
+        width: 350px; max-width: calc(100vw - 32px); box-sizing: border-box;
     `;
 
-    // Check if this is an API key error
     const lowerMessage = normalizedMessage.toLowerCase();
     const isUnauthorizedExtension = lowerMessage.includes('unauthorized extension') ||
         lowerMessage.includes('invalid_extension_id') ||
@@ -481,39 +514,275 @@ function showErrorToast(message) {
         lowerMessage.includes('401') ||
         lowerMessage.includes('unauthorized'));
 
-    if (isUnauthorizedExtension) {
-        const messageLine = document.createElement('div');
-        messageLine.style.marginBottom = '8px';
-        messageLine.textContent = 'Warning: ' + normalizedMessage;
+    const headerRow = document.createElement('div');
+    headerRow.style.cssText = 'display: flex; align-items: flex-start; gap: 10px;';
 
+    const textCol = document.createElement('div');
+    textCol.style.cssText = 'flex: 1; min-width: 0; word-break: break-word;';
+
+    const messageLine = document.createElement('div');
+    messageLine.textContent = normalizedMessage.startsWith('Warning:')
+        ? normalizedMessage
+        : 'Warning: ' + normalizedMessage;
+    textCol.appendChild(messageLine);
+
+    if (isUnauthorizedExtension || isKeyError) {
         const helpLine = document.createElement('div');
-        helpLine.style.cssText = `font-size: ${design.type.small}; line-height: ${design.leading.tight}; color: ${design.color.textSoft};`;
-        helpLine.textContent = 'This build is not allowlisted for Guest Mode.';
-
-        toast.appendChild(messageLine);
-        toast.appendChild(helpLine);
-    } else if (isKeyError) {
-        const messageLine = document.createElement('div');
-        messageLine.style.marginBottom = '8px';
-        messageLine.textContent = 'Warning: ' + normalizedMessage;
-
-        const helpLine = document.createElement('div');
-        helpLine.style.cssText = `font-size: ${design.type.small}; line-height: ${design.leading.tight}; color: ${design.color.textSoft};`;
-        helpLine.textContent = 'Click the extension icon to update your API key.';
-
-        toast.appendChild(messageLine);
-        toast.appendChild(helpLine);
-    } else {
-        toast.textContent = 'Warning: ' + normalizedMessage;
+        helpLine.style.cssText = `margin-top: 6px; font-size: ${design.type.small}; line-height: ${design.leading.tight}; color: ${design.color.textSoft};`;
+        helpLine.textContent = isUnauthorizedExtension
+            ? 'This build is not allowlisted for Guest Mode.'
+            : 'Click the extension icon to update your API key.';
+        textCol.appendChild(helpLine);
     }
 
-    document.body.appendChild(toast);
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.textContent = '×';
+    closeBtn.title = 'Close';
+    closeBtn.setAttribute('aria-label', 'Close error notification');
+    closeBtn.style.cssText = `
+        flex-shrink: 0; background: transparent; border: none; color: ${design.color.textSoft};
+        font-size: 18px; line-height: 1; padding: 0 2px; cursor: pointer; opacity: 0.75;
+    `;
+    closeBtn.onmouseenter = () => { closeBtn.style.opacity = '1'; };
+    closeBtn.onmouseleave = () => { closeBtn.style.opacity = '0.75'; };
 
-    // Auto-remove after 6 seconds for key errors (longer to read), 5 for others
-    setTimeout(() => toast.remove(), isKeyError ? 6000 : 5000);
+    headerRow.append(textCol, closeBtn);
+    toast.appendChild(headerRow);
 
-    // Allow clicking to dismiss
-    toast.style.cursor = 'pointer';
-    toast.addEventListener('click', () => toast.remove());
+    let dismissTimer = null;
+    let isExpanded = false;
+    const baseDelay = isKeyError ? 6000 : 5000;
+
+    const clearTimer = () => {
+        if (dismissTimer) {
+            clearTimeout(dismissTimer);
+            dismissTimer = null;
+        }
+    };
+
+    const startTimer = (delay = baseDelay) => {
+        clearTimer();
+        if (isExpanded) return;
+        dismissTimer = setTimeout(() => toast.remove(), delay);
+    };
+
+    closeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        clearTimer();
+        toast.remove();
+    });
+
+    toast.addEventListener('mouseenter', clearTimer);
+    toast.addEventListener('mouseleave', () => {
+        if (!isExpanded) startTimer(2500);
+    });
+
+    if (reportable) {
+        const actionContainer = document.createElement('div');
+        actionContainer.style.cssText = 'margin-top: 10px;';
+
+        const reportTriggerBtn = document.createElement('button');
+        reportTriggerBtn.type = 'button';
+        reportTriggerBtn.textContent = 'Report error';
+        reportTriggerBtn.style.cssText = `
+            background: rgba(255, 255, 255, 0.06); color: ${design.color.textSoft};
+            border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 6px;
+            padding: 4px 10px; font-size: 12px; font-weight: 500; cursor: pointer;
+        `;
+
+        const buildFallbackPreviewText = () => JSON.stringify({
+            type: 'error',
+            source,
+            model: model || undefined,
+            mode: mode || undefined,
+            errorMessage: normalizedMessage.slice(0, 800),
+            timestamp: new Date().toISOString()
+        }, null, 2);
+
+        const expandReportForm = () => {
+            if (isExpanded) return;
+            isExpanded = true;
+            clearTimer();
+            actionContainer.innerHTML = '';
+
+            const textarea = document.createElement('textarea');
+            textarea.maxLength = 500;
+            textarea.rows = 3;
+            textarea.placeholder = 'Describe what happened (optional)';
+            textarea.style.cssText = `
+                width: 100%; box-sizing: border-box; padding: 8px 10px; margin-bottom: 6px;
+                background: #101010; color: #ececec; border: 1px solid rgba(255,255,255,0.14);
+                border-radius: 6px; font-family: inherit; font-size: 12px; resize: vertical; outline: none;
+            `;
+
+            const privacyNote = document.createElement('div');
+            privacyNote.textContent = 'No API keys, screenshots, prompts, or page URLs are sent.';
+            privacyNote.style.cssText = 'font-size: 11px; color: #9e9e9e; margin-bottom: 6px;';
+
+            const detailsWrap = document.createElement('details');
+            detailsWrap.style.cssText = 'margin-bottom: 8px; font-size: 11px; color: #bdbdbd;';
+            const summary = document.createElement('summary');
+            summary.textContent = 'View details';
+            summary.style.cssText = 'cursor: pointer; user-select: none; color: #d5d5d5;';
+            const previewPre = document.createElement('pre');
+            previewPre.textContent = 'Loading safe preview...';
+            previewPre.style.cssText = `
+                margin: 6px 0 0; padding: 8px; background: #101010; color: #bdbdbd;
+                border: 1px solid rgba(255,255,255,0.1); border-radius: 6px;
+                font-size: 10.5px; line-height: 1.35; max-height: 130px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+            `;
+            detailsWrap.append(summary, previewPre);
+
+            let cachedPreviewText = '';
+            const loadPreview = async () => {
+                try {
+                    const res = await chrome.runtime.sendMessage({
+                        action: 'GET_REPORT_PREVIEW',
+                        report: {
+                            type: 'error',
+                            errorMessage: normalizedMessage,
+                            userNote: textarea.value.trim(),
+                            source,
+                            model,
+                            mode
+                        }
+                    });
+                    cachedPreviewText = res?.success && res.preview
+                        ? JSON.stringify(res.preview, null, 2)
+                        : buildFallbackPreviewText();
+                } catch {
+                    cachedPreviewText = buildFallbackPreviewText();
+                }
+                previewPre.textContent = cachedPreviewText;
+            };
+
+            detailsWrap.addEventListener('toggle', () => {
+                if (detailsWrap.open) {
+                    void loadPreview();
+                }
+            });
+
+            const statusLine = document.createElement('div');
+            statusLine.style.cssText = 'display: none; font-size: 11.5px; margin-bottom: 8px; color: #ffab91;';
+
+            const btnRow = document.createElement('div');
+            btnRow.style.cssText = 'display: flex; align-items: center; gap: 8px; flex-wrap: wrap;';
+
+            const sendBtn = document.createElement('button');
+            sendBtn.type = 'button';
+            sendBtn.textContent = 'Send report';
+            sendBtn.style.cssText = `
+                background: #ff6b4a; color: #fff; border: none; border-radius: 6px;
+                padding: 5px 12px; font-size: 12px; font-weight: 600; cursor: pointer;
+            `;
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.style.cssText = `
+                background: rgba(255,255,255,0.06); color: #d5d5d5;
+                border: 1px solid rgba(255,255,255,0.14); border-radius: 6px;
+                padding: 5px 10px; font-size: 12px; cursor: pointer;
+            `;
+
+            const copyFallbackBtn = document.createElement('button');
+            copyFallbackBtn.type = 'button';
+            copyFallbackBtn.textContent = 'Copy details';
+            copyFallbackBtn.style.cssText = `
+                display: none; background: rgba(255,255,255,0.06); color: #d5d5d5;
+                border: 1px solid rgba(255,255,255,0.14); border-radius: 6px;
+                padding: 5px 10px; font-size: 12px; cursor: pointer;
+            `;
+
+            cancelBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                toast.remove();
+            });
+
+            copyFallbackBtn.addEventListener('click', async () => {
+                if (!cachedPreviewText) {
+                    await loadPreview();
+                }
+                try {
+                    await navigator.clipboard.writeText(cachedPreviewText || buildFallbackPreviewText());
+                    copyFallbackBtn.textContent = 'Copied!';
+                    setTimeout(() => { copyFallbackBtn.textContent = 'Copy details'; }, 1800);
+                } catch {
+                    statusLine.textContent = 'Clipboard unavailable.';
+                }
+            });
+
+            sendBtn.addEventListener('click', async () => {
+                sendBtn.disabled = true;
+                cancelBtn.disabled = true;
+                textarea.disabled = true;
+                sendBtn.textContent = 'Sending...';
+                statusLine.style.display = 'none';
+
+                try {
+                    const res = await chrome.runtime.sendMessage({
+                        action: 'REPORT_ERROR',
+                        report: {
+                            type: 'error',
+                            errorMessage: normalizedMessage,
+                            userNote: textarea.value.trim(),
+                            source,
+                            model,
+                            mode
+                        }
+                    });
+
+                    if (res?.success) {
+                        actionContainer.innerHTML = '';
+                        const sentNotice = document.createElement('div');
+                        sentNotice.textContent = 'Report sent — thank you!';
+                        sentNotice.style.cssText = 'font-size: 12.5px; font-weight: 600; color: #7dd87f;';
+                        actionContainer.appendChild(sentNotice);
+                        setTimeout(() => toast.remove(), 2500);
+                        return;
+                    }
+
+                    throw new Error(res?.error || 'Could not send report.');
+                } catch (err) {
+                    sendBtn.disabled = false;
+                    cancelBtn.disabled = false;
+                    textarea.disabled = false;
+                    sendBtn.textContent = 'Send report';
+                    statusLine.textContent = `Could not send report: ${err?.message || 'Network error'}`;
+                    statusLine.style.display = 'block';
+                    copyFallbackBtn.style.display = 'inline-block';
+                }
+            });
+
+            btnRow.append(sendBtn, cancelBtn, copyFallbackBtn);
+            actionContainer.append(textarea, privacyNote, detailsWrap, statusLine, btnRow);
+
+            requestAnimationFrame(() => textarea.focus());
+        };
+
+        reportTriggerBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            expandReportForm();
+        });
+
+        actionContainer.appendChild(reportTriggerBtn);
+        toast.appendChild(actionContainer);
+
+        document.body.appendChild(toast);
+        if (autoExpand) {
+            expandReportForm();
+        } else {
+            startTimer();
+        }
+    } else {
+        document.body.appendChild(toast);
+        startTimer();
+        toast.style.cursor = 'pointer';
+        toast.addEventListener('click', () => {
+            clearTimer();
+            toast.remove();
+        });
+    }
 }
 

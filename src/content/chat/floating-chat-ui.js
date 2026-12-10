@@ -45,7 +45,10 @@ class FloatingChatUI {
         const ui = await FloatingChatUI.create({
             isSidePanelHost: options.isSidePanelHost === true
         });
-        ui.hydrateFromSession(session, options);
+        ui.hydrateFromSession(session, {
+            ...options,
+            preferLiveModels: ui._hasLiveModels === true
+        });
         return ui;
     }
 
@@ -55,12 +58,23 @@ class FloatingChatUI {
     async initModel() {
         // Fetch model list from background script (uses centralized models-config.js)
         const modelResult = await new Promise(resolve => {
-            chrome.runtime.sendMessage({ action: "GET_CHAT_WINDOW_MODELS" }, resolve);
+            try {
+                chrome.runtime.sendMessage({ action: "GET_CHAT_WINDOW_MODELS" }, (res) => {
+                    if (chrome.runtime?.lastError) {
+                        resolve(null);
+                        return;
+                    }
+                    resolve(res || null);
+                });
+            } catch {
+                resolve(null);
+            }
         });
 
-        if (modelResult && modelResult.success) {
+        if (modelResult && modelResult.success && Array.isArray(modelResult.models)) {
             this.availableModels = modelResult.models;
             this.isGuestMode = modelResult.isGuestMode === true;
+            this._hasLiveModels = true;
         } else {
             // Fallback: minimal default if background script fails
             console.warn('Failed to fetch models from background:', modelResult?.error);
@@ -68,24 +82,25 @@ class FloatingChatUI {
                 { value: 'groq:auto', name: 'Auto' }
             ];
             this.isGuestMode = false;
+            this._hasLiveModels = false;
         }
 
-        // Get the current selected model, mode, and custom modes from storage
-        const storage = await new Promise(resolve => {
-            chrome.storage.local.get(['selectedModel', 'selectedMode', 'customModes', 'customPrompt', 'windowOpacity'], resolve);
-        });
-        this.currentModel = storage.selectedModel || 'groq:auto';
+        // Get the current selected model, mode, and custom modes via background prefs bridge
+        const storage = await getContentPrefs(['selectedModel', 'selectedMode', 'customModes', 'customPrompt', 'windowOpacity']);
+        const desiredModel = storage.selectedModel || 'groq:auto';
         this.currentMode = storage.selectedMode || 'short';
         this.displayMode = 'popup';
         this.customModes = storage.customModes || [];
         this.customPrompt = storage.customPrompt || '';
         this.windowOpacity = storage.windowOpacity !== undefined ? Number(storage.windowOpacity) : 100;
 
-        // If current model is not in available models, auto-select first available
-        const isCurrentModelValid = this.availableModels.some(m => m.value === this.currentModel);
-        if (!isCurrentModelValid && this.availableModels.length > 0) {
-            this.currentModel = this.availableModels[0].value;
-        }
+        // If current model is not in available models, fall back to Auto in Guest Mode or first available
+        const sessionApi = typeof window !== 'undefined' ? window.SnipAskSession : null;
+        this.currentModel = typeof sessionApi?.resolveAvailableModelSelection === 'function'
+            ? sessionApi.resolveAvailableModelSelection(desiredModel, this.availableModels, this.isGuestMode)
+            : (this.availableModels.some(m => m.value === desiredModel)
+                ? desiredModel
+                : (this.availableModels[0]?.value || desiredModel));
 
         this.updateCompareButton();
     }
@@ -203,7 +218,7 @@ class FloatingChatUI {
             flex: 0 0 auto;
         `;
 
-        const bubbleLabel = document.createElement('span');
+        const bubbleLabel = document.createElement('span'); this._bubbleLabel = bubbleLabel;
         bubbleLabel.style.cssText = `
             color: #d5d5d5;
             font-size: var(--sa-type-small);
@@ -273,7 +288,7 @@ class FloatingChatUI {
         // Remove bubble first
         if (this.bubble) {
             this.bubble.remove();
-            this.bubble = null;
+            this.bubble = null; this._bubbleLabel = null;
         }
 
         // Restore children visibility with original display values
@@ -706,7 +721,7 @@ class FloatingChatUI {
 
         this.modelSelect.addEventListener("change", () => {
             this.currentModel = this.modelSelect.value;
-            chrome.storage.local.set({ selectedModel: this.currentModel });
+            void setContentPrefs({ selectedModel: this.currentModel });
             if (WindowManager.isSidebarMode()) {
                 WindowManager.refreshLayout();
             }
@@ -761,7 +776,7 @@ class FloatingChatUI {
 
         this.modeSelect.addEventListener("change", () => {
             this.currentMode = this.modeSelect.value;
-            chrome.storage.local.set({ selectedMode: this.currentMode });
+            void setContentPrefs({ selectedMode: this.currentMode });
             this.onSessionChanged?.();
         });
 
@@ -792,7 +807,7 @@ class FloatingChatUI {
         compareBtn.onclick = () => {
             if (this.isGuestMode) {
                 if (typeof showErrorToast === 'function') {
-                    showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.');
+                    showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.', { reportable: false });
                 }
                 return;
             }
@@ -803,7 +818,7 @@ class FloatingChatUI {
         actionGroup.addEventListener("click", (e) => {
             if (this.isGuestMode && this.compareBtn && (e.target === this.compareBtn || this.compareBtn.contains(e.target))) {
                 if (typeof showErrorToast === 'function') {
-                    showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.');
+                    showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.', { reportable: false });
                 }
             }
         });
@@ -815,7 +830,7 @@ class FloatingChatUI {
         displayModeBtn.onclick = async () => {
             if (this.isGeneratingResponse()) {
                 if (typeof showErrorToast === 'function') {
-                    showErrorToast('Wait for the current response to finish before switching layout.');
+                    showErrorToast('Wait for the current response to finish before switching layout.', { reportable: false });
                 }
                 return;
             }
@@ -824,7 +839,7 @@ class FloatingChatUI {
             if (this.isSidePanelHost) {
                 const result = await chrome.runtime.sendMessage({ action: 'MOVE_SIDEPANEL_TO_POPUP', session });
                 if (!result?.success && typeof showErrorToast === 'function') {
-                    showErrorToast(result?.error || 'Could not move sidebar chat to popup.');
+                    showErrorToast(result?.error || 'Could not move sidebar chat to popup.', { source: 'layout-switch', model: this.currentModel, mode: this.currentMode });
                 }
                 return;
             }
@@ -836,7 +851,7 @@ class FloatingChatUI {
             }
 
             if (typeof showErrorToast === 'function') {
-                showErrorToast(result?.error || 'Could not move popup chat to sidebar.');
+                showErrorToast(result?.error || 'Could not move popup chat to sidebar.', { source: 'layout-switch', model: this.currentModel, mode: this.currentMode });
             }
         };
         actionGroup.appendChild(displayModeBtn);
@@ -1091,6 +1106,91 @@ class FloatingChatUI {
         }
     }
 
+    setCurrentModel(modelValue) {
+        if (!modelValue) return false;
+        if (!Array.isArray(this.availableModels) || !this.availableModels.some((m) => m.value === modelValue)) {
+            return false;
+        }
+        this.currentModel = modelValue;
+        if (this.modelSelect) {
+            this.modelSelect.value = modelValue;
+        }
+        if (this._bubbleLabel) {
+            this._bubbleLabel.textContent = this._getModelDisplayName(this.currentModel);
+        }
+        return true;
+    }
+
+    applyAvailableModels(models, isGuestMode) {
+        const nextModels = Array.isArray(models) ? models : [];
+        const nextIsGuest = isGuestMode === true;
+        const previousModel = this.currentModel;
+
+        this.availableModels = nextModels;
+        this.isGuestMode = nextIsGuest;
+        this._hasLiveModels = true;
+
+        const sessionApi = typeof window !== 'undefined' ? window.SnipAskSession : null;
+        this.currentModel = typeof sessionApi?.resolveAvailableModelSelection === 'function'
+            ? sessionApi.resolveAvailableModelSelection(previousModel, this.availableModels, this.isGuestMode)
+            : (this.availableModels.some((m) => m.value === previousModel)
+                ? previousModel
+                : ((this.isGuestMode && this.availableModels.some((m) => m.value === 'groq:auto'))
+                    ? 'groq:auto'
+                    : (this.availableModels[0]?.value || null)));
+
+        if (typeof sessionApi?.renderModelSelectOptions === 'function') {
+            sessionApi.renderModelSelectOptions(this.modelSelect, this.availableModels, this.currentModel);
+        } else if (this.modelSelect) {
+            this.modelSelect.innerHTML = '';
+            this.availableModels.forEach((m) => {
+                const opt = document.createElement('option');
+                opt.value = m.value;
+                opt.textContent = m.name;
+                if (m.value === this.currentModel) opt.selected = true;
+                this.modelSelect.appendChild(opt);
+            });
+            if (this.currentModel) {
+                this.modelSelect.value = this.currentModel;
+            }
+        }
+
+        if (this._bubbleLabel) {
+            this._bubbleLabel.textContent = this._getModelDisplayName(this.currentModel);
+        }
+
+        this.updateCompareButton();
+        this.onSessionChanged?.();
+        return {
+            previousModel,
+            currentModel: this.currentModel,
+            fellBack: previousModel !== this.currentModel
+        };
+    }
+
+    async refreshAvailableModels() {
+        const modelResult = await new Promise((resolve) => {
+            try {
+                chrome.runtime.sendMessage({ action: "GET_CHAT_WINDOW_MODELS" }, (res) => {
+                    if (chrome.runtime?.lastError) {
+                        resolve(null);
+                        return;
+                    }
+                    resolve(res || null);
+                });
+            } catch {
+                resolve(null);
+            }
+        });
+
+        if (!modelResult || !modelResult.success || !Array.isArray(modelResult.models)) {
+            return false;
+        }
+
+        this.applyAvailableModels(modelResult.models, modelResult.isGuestMode === true);
+        return true;
+    }
+
     serializeSession() {
         return SnipAskSession.serializeFloatingChat(this);
     }
@@ -1242,13 +1342,19 @@ class FloatingChatUI {
         if (!modelValue) return 'AI';
         const found = this.availableModels.find(m => m.value === modelValue);
         if (found) return found.name;
+        const guestVisionNames = {
+            'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite',
+            'gemini-3.1-flash-lite': 'Gemini 3.1 Flash Lite',
+            'gemini-3.1-flash-lite-preview': 'Gemini 3.1 Flash Lite'
+        };
+        if (guestVisionNames[modelValue]) return guestVisionNames[modelValue];
         const parts = modelValue.split(/[/:]/);
         return parts[parts.length - 1] || 'AI';
     }
 
     _isVisionFallbackModel(modelValue) {
         return typeof modelValue === 'string' &&
-            /qwen3\.[68]-27b/.test(modelValue.toLowerCase());
+            (/qwen3\.[68]-27b/.test(modelValue.toLowerCase()) || modelValue.toLowerCase().startsWith('gemini-'));
     }
 
     _createAssistantMetadata(response = {}, overrides = {}) {
@@ -1771,11 +1877,12 @@ class FloatingChatUI {
         const modeToUse = mode || this.currentMode || 'short';
 
         // Use displayText for API calls (compatible format) while preserving model attribution
-        const formattedHistory = formatChatHistoryForApi(this.chatHistory, this._getModelDisplayName.bind(this));
+        const includeVisionImages = !this.isGuestMode && typeof isVisionModel === 'function' && isVisionModel(modelToUse);
+        const formattedHistory = formatChatHistoryForApi(this.chatHistory, this._getModelDisplayName.bind(this), { includeVisionImages });
 
         // BYOK requests stream token-by-token over a dedicated port.
         // Guest mode still uses the plain request/response proxy.
-        if (!this.isGuestMode && modelToUse !== 'groq:auto') {
+        if (!this.isGuestMode) {
             const streamed = await this._streamChatResponse({
                 requestId,
                 selectedModel: modelToUse,
@@ -2163,7 +2270,7 @@ class FloatingChatUI {
         if (this.displayMode === 'sidebar') return;
 
         const rect = this.container.getBoundingClientRect();
-        chrome.storage.local.set({
+        void setContentPrefs({
             chatWinState: {
                 top: rect.top,
                 left: rect.left,
@@ -2184,7 +2291,7 @@ class FloatingChatUI {
 
         this.hasSavedPosition = true;
 
-        chrome.storage.local.get(['chatWinState'], (res) => {
+        getContentPrefs(['chatWinState']).then((res) => {
             if (this.displayMode === 'sidebar') {
                 this.hasSavedPosition = false;
                 return;

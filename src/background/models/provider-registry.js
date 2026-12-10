@@ -19,10 +19,12 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
         id: 'deepseek',
         label: 'DeepSeek',
         description: 'V4.1 Flash, 1M context',
+        beta: true,
         prefix: 'deepseek:',
         storageKey: 'deepseekKey',
         toggleId: 'providerDeepSeek',
         badge: 'DS',
+        logoPath: '../../assets/logos/deepseek/deepseek-color.svg',
         keyPlaceholder: 'DeepSeek Key (sk-...)',
         dashboardUrl: 'https://platform.deepseek.com/api_keys',
         apiEndpoint: 'https://api.deepseek.com/chat/completions',
@@ -45,10 +47,12 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
         id: 'cerebras',
         label: 'Cerebras',
         description: 'Very fast inference',
+        beta: true,
         prefix: 'cerebras:',
         storageKey: 'cerebrasKey',
         toggleId: 'providerCerebras',
         badge: 'CB',
+        logoPath: '../../assets/logos/cerebras/cerebras-color.svg',
         keyPlaceholder: 'Cerebras Key (csk-...)',
         dashboardUrl: 'https://cloud.cerebras.ai/platform/apikeys',
         apiEndpoint: 'https://api.cerebras.ai/v1/chat/completions',
@@ -76,37 +80,40 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
         storageKey: 'zaiKey',
         toggleId: 'providerZai',
         badge: 'GLM',
+        logoPath: '../../assets/logos/zai/zai.svg',
         keyPlaceholder: 'Z.AI Key',
         dashboardUrl: 'https://z.ai/manage-apikey/apikey-list',
         apiEndpoint: 'https://api.z.ai/api/paas/v4/chat/completions',
         hostPermission: 'https://api.z.ai/*',
         timeoutMs: 90000,
         models: [
+            { id: 'glm-5.4', name: 'GLM 5.4', vision: true, chat: true },
             { id: 'glm-5.3', name: 'GLM 5.3', chat: true },
             { id: 'glm-5.3-flash', name: 'GLM 5.3 Flash', vision: true, chat: true },
-            { id: 'glm-5.2', name: 'GLM 5.2', chat: true },
-            { id: 'glm-4.7', name: 'GLM 4.7' },
+            { id: 'glm-5v-turbo', name: 'GLM 5V Turbo', vision: true, chat: true },
             { id: 'glm-4.7-flash', name: 'GLM 4.7 Flash (Free)', chat: true },
-            { id: 'glm-4.6v', name: 'GLM 4.6V', vision: true, chat: true },
+            { id: 'glm-4.6v', name: 'GLM 4.6V', vision: true },
             { id: 'glm-4.6v-flash', name: 'GLM 4.6V Flash (Free)', vision: true }
         ],
         customModel: {
             title: 'Add Z.AI model',
             label: 'Enter your GLM model ID:',
-            placeholder: 'glm-5.3',
+            placeholder: 'glm-5.4',
             pattern: /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/,
-            error: 'Invalid Z.AI model ID. Use an ID like glm-5.3 or glm-4.6v.'
+            error: 'Invalid Z.AI model ID. Use an ID like glm-5.4 or glm-5.3-flash.'
         }
     },
 
     moonshot: {
         id: 'moonshot',
         label: 'Kimi (Moonshot)',
-        description: 'Kimi K3, 1M context',
+        description: 'Kimi K3.1 Pro, 1M context',
+        beta: true,
         prefix: 'moonshot:',
         storageKey: 'moonshotKey',
         toggleId: 'providerMoonshot',
         badge: 'K3',
+        logoPath: '../../assets/logos/moonshot/kimi-color.svg',
         keyPlaceholder: 'Kimi Key (sk-...)',
         dashboardUrl: 'https://platform.kimi.ai/console/api-keys',
         apiEndpoint: 'https://api.moonshot.ai/v1/chat/completions',
@@ -114,28 +121,30 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
         timeoutMs: 90000,
         // Every current Kimi model takes text + image content blocks.
         models: [
+            { id: 'kimi-k3.1-pro', name: 'Kimi K3.1 Pro', vision: true, chat: true },
+            { id: 'kimi-k3.1-pro-highspeed', name: 'Kimi K3.1 Pro Highspeed', vision: true, chat: true },
             { id: 'kimi-k3', name: 'Kimi K3', vision: true, chat: true },
-            { id: 'kimi-k2.6', name: 'Kimi K2.6', vision: true, chat: true },
-            { id: 'kimi-k2.7-code', name: 'Kimi K2.7 Code', vision: true, chat: true },
-            { id: 'kimi-k2.7-code-highspeed', name: 'Kimi K2.7 Code Highspeed', vision: true }
+            { id: 'kimi-k2.7-code', name: 'Kimi K2.7 Code', vision: true }
         ],
         customModel: {
             title: 'Add Kimi model',
             label: 'Enter your Kimi model ID:',
-            placeholder: 'kimi-k3',
+            placeholder: 'kimi-k3.1-pro',
             pattern: /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/,
-            error: 'Invalid Kimi model ID. Use an ID like kimi-k3 or kimi-k2.6.'
+            error: 'Invalid Kimi model ID. Use an ID like kimi-k3.1-pro or kimi-k3.'
         }
     },
 
     meta: {
         id: 'meta',
         label: 'Meta (Model API)',
-        description: 'Muse Spark',
+        description: 'Muse Spark & Muse Wonder',
+        beta: true,
         prefix: 'meta:',
         storageKey: 'metaKey',
         toggleId: 'providerMeta',
         badge: 'M',
+        logoPath: '../../assets/logos/meta/meta-color.svg',
         keyPlaceholder: 'Meta Model API Key',
         dashboardUrl: 'https://ai.developer.meta.com/docs',
         // The old Llama API (api.llama.com) is now the Meta Model API.
@@ -145,6 +154,7 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
         // through Custom Model if you want that trade.
         models: [
             { id: 'muse-spark-1.3', name: 'Muse Spark 1.3', vision: true, chat: true },
+            { id: 'muse-wonder', name: 'Muse Wonder', vision: true, chat: true },
             { id: 'muse-spark-1.2', name: 'Muse Spark 1.2', vision: true, chat: true },
             { id: 'muse-spark-1.1', name: 'Muse Spark 1.1', vision: true }
         ],
@@ -153,7 +163,7 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
             label: 'Enter your Meta Model API model ID:',
             placeholder: 'muse-spark-1.3',
             pattern: /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/,
-            error: 'Invalid Meta model ID. Use an ID like muse-spark-1.3.'
+            error: 'Invalid Meta model ID. Use an ID like muse-spark-1.3 or muse-wonder.'
         }
     }
 };
@@ -220,9 +230,12 @@ function isVisionCapableModel(config, modelId) {
     const lower = bare.toLowerCase();
     return lower.includes('vision') ||
         lower.includes('-vl') ||
+        lower.includes('5v') ||
         lower.endsWith('v') ||
+        lower.startsWith('glm-5.4') ||
         lower.startsWith('kimi-') ||
-        lower.startsWith('muse-spark');
+        lower.startsWith('muse-spark') ||
+        lower.startsWith('muse-wonder');
 }
 
 export {

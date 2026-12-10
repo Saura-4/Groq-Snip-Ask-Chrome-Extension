@@ -1,5 +1,13 @@
 import { cancelTrackedRequest, createTrackedAbortController, removeTrackedController } from '../core/abort-registry.js';
 import { CONTENT_SCRIPT_FILES } from '../core/content-script-files.js';
+import { getCachedOcrResult, setCachedOcrResult } from '../core/ocr-cache.js';
+import { getSafeReportPreview, submitErrorReport } from '../core/error-reporter.js';
+import {
+    filterRequestedPrefKeys,
+    filterWritablePrefs,
+    getStorage,
+    setStorage
+} from '../core/storage.js';
 import {
     handleAIRequest,
     handleChatWindowModels,
@@ -236,6 +244,76 @@ async function setupOffscreenDocument(path) {
 
 export function createRuntimeMessageListener() {
     return (request, sender, sendResponse) => {
+        if (sender?.id && chrome?.runtime?.id && sender.id !== chrome.runtime.id) {
+            return false;
+        }
+
+        if (request?.action === 'GET_CONTENT_PREFS') {
+            (async () => {
+                const keys = filterRequestedPrefKeys(request.keys);
+                if (keys.length === 0) {
+                    sendResponse({ success: true, values: {} });
+                    return;
+                }
+                const values = await getStorage(keys);
+                sendResponse({ success: true, values });
+            })();
+            return true;
+        }
+
+        if (request?.action === 'SET_CONTENT_PREFS') {
+            (async () => {
+                const filtered = filterWritablePrefs(request.values);
+                if (Object.keys(filtered).length > 0) {
+                    await setStorage(filtered);
+                }
+                sendResponse({ success: true });
+            })();
+            return true;
+        }
+
+        if (request?.action === 'HAS_SIDE_PANEL_SESSION') {
+            (async () => {
+                const storage = await getStorage(['sidePanelSession']);
+                const hasSession = Array.isArray(storage.sidePanelSession?.chatHistory) &&
+                    storage.sidePanelSession.chatHistory.length > 0;
+                sendResponse({ success: true, hasSession });
+            })();
+            return true;
+        }
+
+        if (request?.action === 'GET_SIDE_PANEL_SESSION') {
+            (async () => {
+                const storage = await getStorage(['sidePanelSession']);
+                sendResponse({ success: true, session: storage.sidePanelSession || null });
+            })();
+            return true;
+        }
+
+        if (request?.action === 'GET_REPORT_PREVIEW') {
+            (async () => {
+                try {
+                    const preview = await getSafeReportPreview(request.report || {});
+                    sendResponse({ success: true, preview });
+                } catch (error) {
+                    sendResponse({ success: false, error: error?.message || String(error) });
+                }
+            })();
+            return true;
+        }
+
+        if (request?.action === 'REPORT_ERROR') {
+            (async () => {
+                try {
+                    const result = await submitErrorReport(request.report || {});
+                    sendResponse(result);
+                } catch (error) {
+                    sendResponse({ success: false, error: error?.message || String(error) });
+                }
+            })();
+            return true;
+        }
+
         if (request.action === "CAPTURE_VISIBLE_TAB") {
             if (!sender.tab?.windowId) {
                 sendResponse({ error: 'Missing tab context for screenshot capture.' });
@@ -256,11 +334,20 @@ export function createRuntimeMessageListener() {
         if (request.action === "PERFORM_OCR") {
             (async () => {
                 try {
+                    const cached = await getCachedOcrResult(request.base64Image);
+                    if (cached) {
+                        sendResponse(cached);
+                        return;
+                    }
+
                     await setupOffscreenDocument('src/offscreen/offscreen.html');
                     const response = await chrome.runtime.sendMessage({
                         action: 'OCR_Request',
                         base64Image: request.base64Image
                     });
+                    if (response) {
+                        await setCachedOcrResult(request.base64Image, response);
+                    }
                     sendResponse(response);
                 } catch (error) {
                     sendResponse({ success: false, error: error.message });
@@ -545,6 +632,10 @@ export function createRuntimeMessageListener() {
         }
 
         if (request.action === "VALIDATE_CUSTOM_MODEL") {
+            if (sender?.tab) {
+                sendResponse({ success: false, error: 'Unauthorized context.' });
+                return false;
+            }
             const requestId = request.requestId || null;
             const controller = createTrackedAbortController(requestId);
             handleCustomModelValidation(request, sendResponse, controller.signal)
@@ -566,6 +657,15 @@ const STREAM_PORT_NAME = 'snip-ask-stream';
  */
 export function createRuntimePortListener() {
     return (port) => {
+        if (port.sender?.id && chrome?.runtime?.id && port.sender.id !== chrome.runtime.id) {
+            try {
+                port.disconnect();
+            } catch {
+                // Ignore already disconnected port.
+            }
+            return;
+        }
+
         if (port.name !== STREAM_PORT_NAME) {
             return;
         }

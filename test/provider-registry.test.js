@@ -132,3 +132,52 @@ test('registry models get a real context budget, not the 32k default', () => {
         }
     }
 });
+
+test('unverified registry providers are marked beta: true while Z.AI remains unbadged', () => {
+    assert.equal(OPENAI_COMPATIBLE_PROVIDERS.deepseek.beta, true);
+    assert.equal(OPENAI_COMPATIBLE_PROVIDERS.cerebras.beta, true);
+    assert.equal(OPENAI_COMPATIBLE_PROVIDERS.moonshot.beta, true);
+    assert.equal(OPENAI_COMPATIBLE_PROVIDERS.meta.beta, true);
+    assert.notEqual(OPENAI_COMPATIBLE_PROVIDERS.zai.beta, true);
+});
+
+test('popup.html places Beta badges only on OpenAI and OpenRouter among built-in providers', async () => {
+    const { readFileSync } = await import('node:fs');
+    const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
+
+    const getProviderBlock = (id) => {
+        const marker = `id="${id}"`;
+        const idx = popupHtml.indexOf(marker);
+        assert.ok(idx > 0, `Missing ${id} in popup.html`);
+        const start = popupHtml.lastIndexOf('<div class="provider-item">', idx);
+        return popupHtml.slice(start, idx + 80);
+    };
+
+    assert.equal(getProviderBlock('providerGroq').includes('provider-beta-badge'), false);
+    assert.equal(getProviderBlock('providerGoogle').includes('provider-beta-badge'), false);
+    assert.equal(getProviderBlock('providerOllama').includes('provider-beta-badge'), false);
+    assert.equal(getProviderBlock('providerOpenAI').includes('provider-beta-badge'), true);
+    assert.equal(getProviderBlock('providerOpenRouter').includes('provider-beta-badge'), true);
+});
+
+test('every registry provider has a valid SVG logoPath rendered by popup.js', async () => {
+    const { existsSync, readFileSync } = await import('node:fs');
+    const path = await import('node:path');
+    const popupDir = new URL('../src/popup/', import.meta.url);
+
+    for (const config of Object.values(OPENAI_COMPATIBLE_PROVIDERS)) {
+        assert.equal(typeof config.logoPath, 'string', `${config.id} is missing logoPath`);
+        assert.ok(config.logoPath.endsWith('.svg'), `${config.id} logoPath should point to an .svg`);
+
+        const resolvedUrl = new URL(config.logoPath, popupDir);
+        const fsPath = path.resolve(resolvedUrl.pathname.replace(/^\/([a-zA-Z]:)/, '$1'));
+        assert.equal(existsSync(fsPath), true, `Missing SVG logo file for ${config.id}: ${fsPath}`);
+
+        const svgContent = readFileSync(fsPath, 'utf8');
+        assert.ok(svgContent.includes('<svg'), `${config.id} logo file is not valid SVG`);
+    }
+
+    const popupJs = readFileSync(new URL('../src/popup/popup.js', import.meta.url), 'utf8');
+    assert.ok(popupJs.includes('config.logoPath'), 'popup.js should render config.logoPath');
+    assert.ok(popupJs.includes('img.src = config.logoPath'), 'popup.js should assign img.src = config.logoPath');
+});

@@ -61,11 +61,22 @@ function extractUserTextFromHistory(chatHistory, upToIndex) {
         .join('\n');
 }
 
-function formatChatHistoryForApi(chatHistory, getModelDisplayName) {
+function formatChatHistoryForApi(chatHistory, getModelDisplayName, options = {}) {
+    const includeVisionImages = options.includeVisionImages === true;
     return chatHistory.map((message) => {
         const textContent = message.displayText || (typeof message.content === 'string' ? message.content : '');
         if (message.model && message.role === 'assistant') {
             return { role: message.role, content: `[Response from ${getModelDisplayName(message.model)}]: ${textContent}` };
+        }
+
+        if (includeVisionImages && message.role === 'user' && message.base64Image) {
+            return {
+                role: message.role,
+                content: [
+                    { type: 'text', text: textContent || 'Analyze this image.' },
+                    { type: 'image_url', image_url: { url: `data:image/jpeg;base64,${message.base64Image}` } }
+                ]
+            };
         }
 
         return { role: message.role, content: textContent };

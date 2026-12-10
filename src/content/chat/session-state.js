@@ -59,7 +59,7 @@
         const usedOCR = apiResponse.usedOCR === true;
         const isGuestResponse = Boolean(apiResponse.guestInfo);
         const isVisionFallbackResponse = typeof responseModel === 'string' &&
-            /qwen3\.[68]-27b/.test(responseModel.toLowerCase());
+            (/qwen3\.[68]-27b/.test(responseModel.toLowerCase()) || responseModel.toLowerCase().startsWith('gemini-'));
         const assistantMetadata = {
             selectedModel,
             responseModel,
@@ -109,11 +109,56 @@
         };
     }
 
+    function resolveAvailableModelSelection(desiredModel, availableModels, isGuestMode = false) {
+        if (!Array.isArray(availableModels) || availableModels.length === 0) {
+            return desiredModel || null;
+        }
+        if (desiredModel && availableModels.some((model) => model.value === desiredModel)) {
+            return desiredModel;
+        }
+        if (isGuestMode && availableModels.some((model) => model.value === 'groq:auto')) {
+            return 'groq:auto';
+        }
+        return availableModels[0].value;
+    }
+
+    function renderModelSelectOptions(modelSelect, availableModels, selectedModel) {
+        if (!modelSelect) return;
+        modelSelect.innerHTML = '';
+
+        if (!Array.isArray(availableModels) || availableModels.length === 0) {
+            const emptyOpt = document.createElement('option');
+            emptyOpt.value = '';
+            emptyOpt.textContent = 'No models available';
+            emptyOpt.disabled = true;
+            modelSelect.appendChild(emptyOpt);
+            modelSelect.selectedIndex = 0;
+            return;
+        }
+
+        availableModels.forEach((model) => {
+            const opt = document.createElement('option');
+            opt.value = model.value;
+            opt.textContent = model.name;
+            if (model.value === selectedModel) opt.selected = true;
+            modelSelect.appendChild(opt);
+        });
+
+        if (selectedModel && availableModels.some((model) => model.value === selectedModel)) {
+            modelSelect.value = selectedModel;
+        }
+    }
+
     function mergeSessionWithApiResponse(existingSession, apiResponse, responseContext = {}) {
         const sessionModel = getSessionModel(apiResponse, responseContext);
         const priorHistory = cloneChatHistory(existingSession?.chatHistory);
         const priorImages = cloneArray(existingSession?.allImages);
         const { userEntry, assistantEntry } = createApiResponseEntries(apiResponse, responseContext);
+        const resolvedIsGuestMode = Boolean(apiResponse.guestInfo) || (
+            typeof responseContext.isGuestMode === 'boolean'
+                ? responseContext.isGuestMode
+                : existingSession?.isGuestMode === true
+        );
 
         if (apiResponse.base64Image && !priorImages.includes(apiResponse.base64Image)) {
             priorImages.push(apiResponse.base64Image);
@@ -127,7 +172,7 @@
             initialUserMessage: existingSession?.initialUserMessage || apiResponse.initialUserMessage,
             initialBase64Image: existingSession?.initialBase64Image || apiResponse.base64Image || null,
             allImages: priorImages,
-            isGuestMode: existingSession?.isGuestMode === true || Boolean(apiResponse.guestInfo) || responseContext.isGuestMode === true,
+            isGuestMode: resolvedIsGuestMode,
             lastUpdated: Date.now()
         };
     }
@@ -154,34 +199,34 @@
     function hydrateFloatingChat(ui, session, options = {}) {
         if (!session) return;
 
+        const useLiveModels = options.preferLiveModels === true && ui._hasLiveModels === true;
+
         ui.uiId = session.uiId || ui.uiId;
-        ui.availableModels = Array.isArray(session.availableModels) && session.availableModels.length > 0
-            ? cloneArray(session.availableModels)
-            : ui.availableModels;
+        if (!useLiveModels) {
+            if (Array.isArray(session.availableModels) && session.availableModels.length > 0) {
+                ui.availableModels = cloneArray(session.availableModels);
+            }
+            if (typeof session.isGuestMode === 'boolean') {
+                ui.isGuestMode = session.isGuestMode;
+            }
+        }
         ui.customModes = Array.isArray(session.customModes) ? cloneArray(session.customModes) : ui.customModes;
         ui.customPrompt = session.customPrompt || ui.customPrompt;
-        ui.currentModel = session.currentModel || ui.currentModel;
+        ui.currentModel = resolveAvailableModelSelection(
+            session.currentModel || ui.currentModel,
+            ui.availableModels,
+            ui.isGuestMode === true
+        );
         ui.currentMode = session.currentMode || ui.currentMode;
         ui.initialUserMessage = session.initialUserMessage || null;
         ui.initialBase64Image = session.initialBase64Image || null;
         ui.allImages = cloneArray(session.allImages);
-        ui.isGuestMode = session.isGuestMode === true || ui.isGuestMode === true;
         ui.activeTabId = session.activeTabId || ui.activeTabId || null;
         ui.windowId = session.windowId || ui.windowId || null;
         ui.chatHistory = cloneChatHistory(session.chatHistory);
         ui.isSidePanelHost = options.isSidePanelHost === true;
 
-        if (ui.modelSelect) {
-            ui.modelSelect.innerHTML = '';
-            ui.availableModels.forEach((model) => {
-                const opt = document.createElement('option');
-                opt.value = model.value;
-                opt.textContent = model.name;
-                if (model.value === ui.currentModel) opt.selected = true;
-                ui.modelSelect.appendChild(opt);
-            });
-            ui.modelSelect.value = ui.currentModel;
-        }
+        renderModelSelectOptions(ui.modelSelect, ui.availableModels, ui.currentModel);
 
         if (ui.modeSelect) {
             ui.modeSelect.value = ui.currentMode;
@@ -217,6 +262,8 @@
         hydrateFloatingChat,
         isSameRenderedSession,
         mergeSessionWithApiResponse,
+        renderModelSelectOptions,
+        resolveAvailableModelSelection,
         serializeFloatingChat
     };
 })(window);

@@ -20,6 +20,7 @@ const MODEL_CONTEXT_BUDGETS = [
     { pattern: 'openai:', contextWindow: 128000, maxOutputTokens: 16384 },
 
     { pattern: 'gemini', contextWindow: 1048576, maxOutputTokens: 65536 },
+    { pattern: 'gemma-4', contextWindow: 262144, maxOutputTokens: 16384 },
     { pattern: 'gemma', contextWindow: 128000, maxOutputTokens: 8192 },
 
     { pattern: 'openrouter/free', contextWindow: 200000, maxOutputTokens: 8192 },
@@ -32,23 +33,27 @@ const MODEL_CONTEXT_BUDGETS = [
     { pattern: 'qwen3.6-27b', contextWindow: 4000, maxOutputTokens: 450 },
     { pattern: 'qwen-3.8-27b', contextWindow: 65536, maxOutputTokens: 8192 },
     { pattern: 'qwen', contextWindow: 131072, maxOutputTokens: 32768 },
-    { pattern: 'compound', contextWindow: 131072, maxOutputTokens: 8192 },
+    { pattern: 'minimax', contextWindow: 131072, maxOutputTokens: 16384 },
+    { pattern: 'llama-3.', contextWindow: 131072, maxOutputTokens: 8192 },
     { pattern: 'groq:', contextWindow: 131072, maxOutputTokens: 8192 },
+    { pattern: 'nemotron', contextWindow: 131072, maxOutputTokens: 16384 },
     { pattern: 'openrouter', contextWindow: 64000, maxOutputTokens: 8192 },
 
     // OpenAI-compatible BYOK providers (see models/provider-registry.js).
     // Matched last so provider-scoped names above keep their own budgets.
-    // Both the scoped name ('zai:glm-5.3') and the bare id ('glm-5.3') resolve
+    // Both the scoped name ('zai:glm-5.4') and the bare id ('glm-5.4') resolve
     // here, because providers strip their prefix before budgeting.
     { pattern: 'deepseek-flash', contextWindow: 1000000, maxOutputTokens: 65536 },
     { pattern: 'deepseek', contextWindow: 128000, maxOutputTokens: 8192 },
+    { pattern: 'glm-5', contextWindow: 1048576, maxOutputTokens: 32768 },
     { pattern: 'glm-', contextWindow: 200000, maxOutputTokens: 16384 },
     { pattern: 'kimi-k3', contextWindow: 1000000, maxOutputTokens: 32768 },
     { pattern: 'kimi', contextWindow: 262144, maxOutputTokens: 32768 },
     { pattern: 'muse-spark', contextWindow: 1048576, maxOutputTokens: 32768 },
+    { pattern: 'muse-wonder', contextWindow: 1048576, maxOutputTokens: 32768 },
     { pattern: 'moonshot:', contextWindow: 262144, maxOutputTokens: 32768 },
     { pattern: 'meta:', contextWindow: 1048576, maxOutputTokens: 32768 },
-    { pattern: 'zai:', contextWindow: 200000, maxOutputTokens: 16384 }
+    { pattern: 'zai:', contextWindow: 1048576, maxOutputTokens: 32768 }
 ];
 
 function getBaseMaxTokensForMode(mode) {

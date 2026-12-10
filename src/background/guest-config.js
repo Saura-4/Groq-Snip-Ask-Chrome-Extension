@@ -52,8 +52,8 @@ async function getInstanceId() {
  * Check if the extension is in Guest Mode (no user API keys configured)
  * Returns true only if ALL API key fields are empty or contain only whitespace
  */
-async function isGuestMode() {
-    const storage = await chrome.storage.local.get([
+async function isGuestMode(existingStorage = null) {
+    const requiredKeys = [
         'enabledProviders',
         'groqKey',
         'geminiKey',
@@ -61,7 +61,13 @@ async function isGuestMode() {
         'openrouterKey',
         'ollamaHost',
         ...getProviderStorageKeys()
-    ]);
+    ];
+    const hasChromeStorage = typeof chrome !== 'undefined' && Boolean(chrome?.storage?.local);
+    const hasAllKeys = existingStorage &&
+        requiredKeys.every((key) => Object.prototype.hasOwnProperty.call(existingStorage, key));
+    const storage = (existingStorage && (hasAllKeys || !hasChromeStorage))
+        ? existingStorage
+        : (hasChromeStorage ? await chrome.storage.local.get(requiredKeys) : {});
 
     const enabledProviders = {
         ...DEFAULT_PROVIDER_VISIBILITY,
@@ -209,6 +215,10 @@ async function makeGuestRequest(requestBody, externalSignal = null) {
 
     if (data.code === 'UNSUPPORTED_MODEL') {
         throw new Error('This model needs your own API key — Guest Mode only covers the built-in Groq models. Add the provider key in Settings, or switch back to a Guest Mode model.');
+    }
+
+    if (data.code === 'INVALID_IMAGE' || data.code === 'INVALID_REQUEST') {
+        throw new Error(data.message || data.error || 'This image could not be processed. Try a slightly larger snip.');
     }
 
     if (data.code === 'MISSING_ID') {

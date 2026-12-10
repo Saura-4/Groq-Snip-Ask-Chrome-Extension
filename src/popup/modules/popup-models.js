@@ -1,8 +1,14 @@
 import { promptDialog } from './popup-dialogs.js';
 import { OPENAI_COMPATIBLE_PROVIDERS } from '../../background/models/provider-registry.js';
+import { getActiveByokProviders } from '../../background/models/models-config.js';
 
-export function getProvidersToShow(enabledProviders, isGuestModeActive, guestModeProviders) {
-  return isGuestModeActive === true ? guestModeProviders : enabledProviders;
+export function getProvidersToShow(enabledProviders, isGuestModeActive, guestModeProviders, credentialStorage = null) {
+  if (isGuestModeActive === true) {
+    return guestModeProviders;
+  }
+  return credentialStorage
+    ? getActiveByokProviders(enabledProviders, credentialStorage)
+    : enabledProviders;
 }
 
 export function populateModelSelect({
@@ -23,7 +29,7 @@ export function populateModelSelect({
     }
 
     const visibleModels = isGuestModeActive
-      ? models.filter((model) => !model.value.endsWith(':custom') && !model.isCustom)
+      ? models.filter((model) => !model.value.endsWith(':custom') && !model.isCustom && !model.byokOnly)
       : models.filter((model) => hiddenModels?.[model.value] !== true && model.value !== 'groq:auto');
 
     const enabledModelsInProvider = isGuestModeActive && provider === 'groq'
@@ -61,7 +67,7 @@ export function populateModelSelect({
 
   const emptyOption = document.createElement('option');
   emptyOption.value = '';
-  emptyOption.textContent = 'Enable a provider in Settings';
+  emptyOption.textContent = 'Enable a provider & add API key in Settings';
   emptyOption.disabled = true;
   modelSelect.appendChild(emptyOption);
   modelSelect.selectedIndex = 0;
@@ -302,7 +308,7 @@ export async function promptForCustomModel(model) {
         const name = await promptDialog({
             title: 'Add Groq model',
             label: 'Enter your Groq model ID:',
-            placeholder: 'moonshotai/kimi-k2-instruct'
+            placeholder: 'meta-models/muse-spark-open'
         });
         if (!name) {
             return { cancelled: true };
@@ -310,7 +316,7 @@ export async function promptForCustomModel(model) {
         if (!isLikelyValidGroqModelId(name)) {
             return {
                 cancelled: false,
-                error: 'Invalid Groq model ID. Use a full model ID like moonshotai/kimi-k2-instruct or qwen/qwen3.8-27b.'
+                error: 'Invalid Groq model ID. Use a full model ID like meta-models/muse-spark-open or qwen/qwen3.8-27b.'
             };
         }
         return {
@@ -325,7 +331,7 @@ export async function promptForCustomModel(model) {
     const name = await promptDialog({
       title: 'Add Gemini model',
       label: 'Enter your Gemini model ID:',
-      placeholder: 'gemini-3.1-flash-lite-preview'
+      placeholder: 'gemini-4-hydrogen'
     });
     if (!name) {
       return { cancelled: true };
@@ -333,7 +339,7 @@ export async function promptForCustomModel(model) {
     if (!isLikelyValidGoogleModelId(name)) {
       return {
         cancelled: false,
-        error: 'Invalid Gemini model ID. Use an ID like gemini-3.1-flash-lite-preview, gemini-3-flash-preview, or gemma-3-27b-it.'
+        error: 'Invalid Gemini model ID. Use an ID like gemini-4-hydrogen, gemini-3.8-flash, or gemma-3-27b-it.'
       };
     }
     return {
@@ -348,7 +354,7 @@ export async function promptForCustomModel(model) {
     const name = await promptDialog({
       title: 'Add OpenAI model',
       label: 'Enter your OpenAI model ID:',
-      placeholder: 'gpt-4.1-mini'
+      placeholder: 'gpt-6.2-sol'
     });
     if (!name) {
       return { cancelled: true };
@@ -356,7 +362,7 @@ export async function promptForCustomModel(model) {
     if (!isLikelyValidOpenAIModelId(name)) {
       return {
         cancelled: false,
-        error: 'Invalid OpenAI model ID. Use an ID like gpt-4.1-mini or gpt-4o.'
+        error: 'Invalid OpenAI model ID. Use an ID like gpt-6.2-sol or gpt-6.1-terra.'
       };
     }
     return {
@@ -371,7 +377,7 @@ export async function promptForCustomModel(model) {
     const name = await promptDialog({
       title: 'Add Ollama model',
       label: 'Enter your Ollama model name:',
-      placeholder: 'llama3'
+      placeholder: 'gemma4'
     });
     if (!name) {
       return { cancelled: true };
@@ -394,7 +400,7 @@ export async function promptForCustomModel(model) {
     const slug = await promptDialog({
       title: 'Add OpenRouter model',
       label: 'Enter OpenRouter model slug:',
-      placeholder: 'openai/gpt-4'
+      placeholder: 'google/gemma-4-31b-it:free'
     });
     if (!slug) {
       return { cancelled: true };

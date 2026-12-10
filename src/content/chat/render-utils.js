@@ -349,6 +349,26 @@ function renderAssistantMessageContent(targetUI, msgDiv, options) {
         );
         retryBtn.onclick = () => targetUI.retryLastRequest();
         actionsDiv.appendChild(retryBtn);
+
+        const reportBtn = createChatActionButton(
+            "Report",
+            '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"></path><line x1="4" y1="22" x2="4" y2="15"></line></svg>',
+            "Report this error",
+            false,
+            'quiet'
+        );
+        reportBtn.onclick = () => {
+            if (typeof showErrorToast === 'function') {
+                showErrorToast(cleanText || 'Chat error', {
+                    reportable: true,
+                    autoExpand: true,
+                    source: 'chat-error',
+                    model: targetUI?.currentModel || null,
+                    mode: targetUI?.currentMode || null
+                });
+            }
+        };
+        actionsDiv.appendChild(reportBtn);
     }
 
     msgDiv.appendChild(actionsDiv);

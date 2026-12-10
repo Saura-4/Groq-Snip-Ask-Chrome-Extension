@@ -146,7 +146,7 @@ const SnipSelection = {
                 console.warn("Snip & Ask: Safety timeout triggered - cancelling snip mode");
                 this.cancel();
                 if (typeof showErrorToast === 'function') {
-                    showErrorToast("Snip mode timed out after 30 seconds. Click the extension icon to try again.");
+                    showErrorToast("Snip mode timed out after 30 seconds. Click the extension icon to try again.", { reportable: false });
                 }
             }
         }, 30000);

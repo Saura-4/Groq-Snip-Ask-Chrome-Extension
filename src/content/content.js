@@ -98,7 +98,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         const requestId = beginOverlayRequest();
 
         // Read mode from storage to pass explicitly
-        chrome.storage.local.get(['selectedMode', 'interactionMode'], (modeStorage) => {
+        getContentPrefs(['selectedMode', 'interactionMode']).then((modeStorage) => {
             if (isOverlayRequestCancelled(requestId)) return;
             const mode = modeStorage.selectedMode || modeStorage.interactionMode || 'short';
             chrome.runtime.sendMessage({
@@ -201,6 +201,18 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
         return true;
     }
 
+    if (request.action === 'AVAILABLE_MODELS_CHANGED') {
+        Promise.all(
+            WindowManager.windows.map((w) => (
+                typeof w.refreshAvailableModels === 'function'
+                    ? w.refreshAvailableModels().catch(() => false)
+                    : Promise.resolve(false)
+            ))
+        ).then(() => sendResponse({ success: true }))
+            .catch(() => sendResponse({ success: false }));
+        return true;
+    }
+
     return true;
 });
 
@@ -222,7 +234,7 @@ function handleSnipComplete(rect) {
             if (requestConfig.restorePopupWindowsAfterSnip) {
                 restorePopupWindowsAfterSidebarSnip();
             }
-            showErrorToast("Screenshot failed. Reload page.");
+            showErrorToast("Screenshot failed. Reload page.", { source: 'snip-capture' });
             if (typeof hideLoadingCursor === 'function') hideLoadingCursor();
             finishOverlayRequest(requestId);
             return;
@@ -239,10 +251,10 @@ function handleSnipComplete(rect) {
             if (isOverlayRequestCancelled(requestId)) return;
 
             // Show first-time privacy toast (only once per user)
-            chrome.storage.local.get(['hasShownSnipToast'], (res) => {
+            getContentPrefs(['hasShownSnipToast']).then((res) => {
                 if (isOverlayRequestCancelled(requestId)) return;
                 if (!res.hasShownSnipToast) {
-                    chrome.storage.local.set({ hasShownSnipToast: true });
+                    void setContentPrefs({ hasShownSnipToast: true });
                     const toast = document.createElement('div');
                     toast.textContent = '📸 Screenshot captured locally (not stored)';
                     toast.style.cssText = `
@@ -275,7 +287,7 @@ function handleSnipComplete(rect) {
             }, async (configResult) => {
                 if (isOverlayRequestCancelled(requestId)) return;
                 if (chrome.runtime.lastError || !configResult?.success) {
-                    showErrorToast("Failed to check configuration. Please reload the page.");
+                    showErrorToast("Failed to check configuration. Please reload the page.", { source: 'snip-config', model: requestConfig.model });
                     if (typeof hideLoadingCursor === 'function') hideLoadingCursor();
                     finishOverlayRequest(requestId);
                     return;
@@ -283,10 +295,17 @@ function handleSnipComplete(rect) {
 
                 const currentModel = configResult.model;
                 const currentMode = requestConfig.mode || configResult.mode || 'short';
+                const responseCtx = {
+                    ...requestConfig,
+                    model: currentModel,
+                    mode: currentMode,
+                    isGuestMode: configResult.isGuestMode,
+                    requestId
+                };
                 const isAutoGuestModel = currentModel === 'groq:auto';
 
                 if (!configResult.isConfigured) {
-                    showErrorToast(`Please set your ${configResult.providerName} in the extension popup!`);
+                    showErrorToast(`Please set your ${configResult.providerName} in the extension popup!`, { reportable: false });
                     if (typeof hideLoadingCursor === 'function') hideLoadingCursor();
                     chrome.runtime.sendMessage({ action: "OPEN_OPTIONS_PAGE" });
                     finishOverlayRequest(requestId);
@@ -304,7 +323,7 @@ function handleSnipComplete(rect) {
                         base64Image: croppedBase64,
                         mode: currentMode,
                         requestId
-                    }, (apiResponse) => handleResponse(apiResponse, { ...requestConfig, model: currentModel, mode: currentMode, requestId }));
+                    }, (apiResponse) => handleResponse(apiResponse, responseCtx));
                     return;
                 }
 
@@ -323,7 +342,7 @@ function handleSnipComplete(rect) {
                             base64Image: croppedBase64,
                             mode: currentMode,
                             requestId
-                        }, (apiResponse) => handleResponse(apiResponse, { ...requestConfig, model: currentModel, mode: currentMode, requestId }));
+                        }, (apiResponse) => handleResponse(apiResponse, responseCtx));
                     };
 
                     if (chrome.runtime.lastError || !ocrResponse) {
@@ -331,7 +350,7 @@ function handleSnipComplete(rect) {
                             console.debug("Auto OCR unavailable; using vision fallback:", chrome.runtime.lastError?.message || "No OCR response");
                             sendImageFallback();
                         } else {
-                            showErrorToast("OCR Failed: " + (chrome.runtime.lastError?.message || "Unknown error"));
+                            showErrorToast("OCR Failed: " + (chrome.runtime.lastError?.message || "Unknown error"), { source: 'snip-ocr', model: currentModel, mode: currentMode });
                             if (typeof hideLoadingCursor === 'function') hideLoadingCursor();
                             finishOverlayRequest(requestId);
                         }
@@ -356,7 +375,7 @@ function handleSnipComplete(rect) {
                             ocrConfidence: ocrResponse.confidence,
                             mode: currentMode,
                             requestId
-                        }, (apiResponse) => handleResponse(apiResponse, { ...requestConfig, model: currentModel, mode: currentMode, requestId }));
+                        }, (apiResponse) => handleResponse(apiResponse, responseCtx));
                     } else {
                         console.debug("OCR Empty or Failed:", ocrResponse.error || 'No readable text');
                         if (isAutoGuestModel || isVisionModel(currentModel)) {
@@ -365,7 +384,7 @@ function handleSnipComplete(rect) {
                             }
                             sendImageFallback();
                         } else {
-                            showErrorToast(`No text found in snippet. Since '${currentModel}' cannot see images, please snip clearer text or switch to a Vision model.`);
+                            showErrorToast(`No text found in snippet. Since '${currentModel}' cannot see images, please snip clearer text or switch to a Vision model.`, { reportable: false });
                             if (typeof hideLoadingCursor === 'function') hideLoadingCursor();
                             finishOverlayRequest(requestId);
                         }
@@ -374,7 +393,7 @@ function handleSnipComplete(rect) {
             });
         }, (error) => {
             if (isOverlayRequestCancelled(requestId)) return;
-            showErrorToast(error?.message || 'Screenshot crop failed. Please try again.');
+            showErrorToast(error?.message || 'Screenshot crop failed. Please try again.', { source: 'snip-crop' });
             if (typeof hideLoadingCursor === 'function') hideLoadingCursor();
             finishOverlayRequest(requestId);
         });
@@ -415,6 +434,43 @@ function createUserOcrMetadata(apiResponse) {
     };
 }
 
+async function openFloatingPopupWithResponse(apiResponse, responseContext = {}) {
+    // Close all existing chat windows on new snip
+    WindowManager.closeAll();
+
+    const ui = await FloatingChatUI.create();
+    const sessionModel = SnipAskSession.getSessionModel(apiResponse, responseContext);
+    if (sessionModel && typeof ui.setCurrentModel === 'function') {
+        ui.setCurrentModel(sessionModel);
+    }
+    WindowManager.register(ui);
+
+    // Pass base64Image so image thumbnail appears in chat
+    ui.addMessage('user', apiResponse.initialUserMessage, null, false, apiResponse.base64Image || null, false, null, createUserOcrMetadata(apiResponse));
+    const assistantModel = SnipAskSession.getResponseModel(apiResponse, responseContext);
+    ui.addMessage(
+        'assistant',
+        apiResponse.answer,
+        assistantModel,
+        false,
+        null,
+        false,
+        apiResponse.tokenUsage,
+        ui._createAssistantMetadata(apiResponse, { selectedModel: sessionModel || responseContext.model })
+    );
+
+    // Store initial state for comparison cloning
+    ui.initialUserMessage = apiResponse.initialUserMessage;
+    ui.initialBase64Image = apiResponse.base64Image || null;
+    ui.allImages = apiResponse.base64Image ? [apiResponse.base64Image] : [];
+
+    // Update local guest usage cache if guestInfo is returned
+    if (apiResponse.guestInfo) {
+        updateLocalGuestCache(apiResponse.guestInfo);
+    }
+    finishOverlayRequest(responseContext.requestId);
+}
+
 async function handleResponse(apiResponse, responseContext = {}) {
     if (isOverlayRequestCancelled(responseContext.requestId)) {
         finishOverlayRequest(responseContext.requestId);
@@ -424,15 +480,17 @@ async function handleResponse(apiResponse, responseContext = {}) {
     if (typeof hideLoadingCursor === 'function') hideLoadingCursor();
 
     if (apiResponse && apiResponse.success) {
-        const storage = await chrome.storage.local.get(['sidePanelSession']);
+        const shouldAppendToSidebar = responseContext.appendToSidebar === true;
+        const sidePanelSession = shouldAppendToSidebar
+            ? (await chrome.runtime.sendMessage({ action: 'GET_SIDE_PANEL_SESSION' }).catch(() => null))?.session || null
+            : null;
         if (isOverlayRequestCancelled(responseContext.requestId)) {
             finishOverlayRequest(responseContext.requestId);
             return;
         }
-        const shouldAppendToSidebar = responseContext.appendToSidebar === true;
 
         if (shouldAppendToSidebar) {
-            const session = SnipAskSession.mergeSessionWithApiResponse(storage.sidePanelSession || null, apiResponse, responseContext);
+            const session = SnipAskSession.mergeSessionWithApiResponse(sidePanelSession, apiResponse, responseContext);
             const sidePanelResult = await chrome.runtime.sendMessage({
                 action: 'SET_SIDE_PANEL_SESSION',
                 session
@@ -450,70 +508,14 @@ async function handleResponse(apiResponse, responseContext = {}) {
                 return;
             }
 
-            showErrorToast(sidePanelResult?.error || 'Could not open sidebar. Showing popup instead.');
-        } else {
-            // Close all existing chat windows on new snip
-            WindowManager.closeAll();
-
-            const ui = await FloatingChatUI.create();
-            WindowManager.register(ui);
-
-            // Pass base64Image so image thumbnail appears in chat
-            ui.addMessage('user', apiResponse.initialUserMessage, null, false, apiResponse.base64Image || null, false, null, createUserOcrMetadata(apiResponse));
-            const assistantModel = SnipAskSession.getResponseModel(apiResponse, responseContext);
-            ui.addMessage(
-                'assistant',
-                apiResponse.answer,
-                assistantModel,
-                false,
-                null,
-                false,
-                apiResponse.tokenUsage,
-                ui._createAssistantMetadata(apiResponse, { selectedModel: responseContext.model })
-            );
-
-            // Store initial state for comparison cloning
-            ui.initialUserMessage = apiResponse.initialUserMessage;
-            ui.initialBase64Image = apiResponse.base64Image || null;
-            ui.allImages = apiResponse.base64Image ? [apiResponse.base64Image] : [];
-
-            // Update local guest usage cache if guestInfo is returned
-            if (apiResponse.guestInfo) {
-                updateLocalGuestCache(apiResponse.guestInfo);
-            }
-            finishOverlayRequest(responseContext.requestId);
-            return;
+            showErrorToast(sidePanelResult?.error || 'Could not open sidebar. Showing popup instead.', { source: 'snip-sidebar', model: responseContext.model, mode: responseContext.mode });
         }
 
-        // Fallback popup when sidebar open fails
-        WindowManager.closeAll();
-
-        const ui = await FloatingChatUI.create();
-        WindowManager.register(ui);
-        ui.addMessage('user', apiResponse.initialUserMessage, null, false, apiResponse.base64Image || null, false, null, createUserOcrMetadata(apiResponse));
-        const assistantModel = SnipAskSession.getResponseModel(apiResponse, responseContext);
-        ui.addMessage(
-            'assistant',
-            apiResponse.answer,
-            assistantModel,
-            false,
-            null,
-            false,
-            apiResponse.tokenUsage,
-            ui._createAssistantMetadata(apiResponse, { selectedModel: responseContext.model })
-        );
-        ui.initialUserMessage = apiResponse.initialUserMessage;
-        ui.initialBase64Image = apiResponse.base64Image || null;
-        ui.allImages = apiResponse.base64Image ? [apiResponse.base64Image] : [];
-
-        if (apiResponse.guestInfo) {
-            updateLocalGuestCache(apiResponse.guestInfo);
-        }
-        finishOverlayRequest(responseContext.requestId);
+        await openFloatingPopupWithResponse(apiResponse, responseContext);
     } else {
         // Show error in a styled toast instead of native alert
         if (!isOverlayRequestCancelled(responseContext.requestId)) {
-            showErrorToast(apiResponse ? apiResponse.error : "Unknown error");
+            showErrorToast(apiResponse ? apiResponse.error : "Unknown error", { source: 'snip-ai', model: responseContext.model, mode: responseContext.mode });
         }
         finishOverlayRequest(responseContext.requestId);
     }

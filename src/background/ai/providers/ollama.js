@@ -43,6 +43,14 @@ function isValidOllamaHost(url) {
     }
 }
 
+const KNOWN_TEXT_ONLY_OLLAMA_MODELS = ['qwen3-coder', 'deepseek-r1', 'gemma3'];
+
+function isKnownTextOnlyOllamaModel(actualModel) {
+    if (typeof actualModel !== 'string') return false;
+    const lower = actualModel.toLowerCase();
+    return KNOWN_TEXT_ONLY_OLLAMA_MODELS.some((name) => lower === name || lower.startsWith(`${name}:`));
+}
+
 class OllamaService extends AbstractAIService {
     constructor(host, modelName, interactionMode, customPrompt, customModes) {
         super(null, modelName, interactionMode, customPrompt, customModes);
@@ -66,13 +74,14 @@ class OllamaService extends AbstractAIService {
             outputTokens: getMaxTokensForMode(this.mode, this.modelName || `ollama:${this.actualModel}`)
         });
 
+        const stripImages = isKnownTextOnlyOllamaModel(this.actualModel);
         const cleanMessages = finalMessages.map(msg => {
             const cleanMsg = { role: msg.role, content: "" };
 
             if (Array.isArray(msg.content)) {
                 msg.content.forEach(part => {
                     if (part.type === 'text') cleanMsg.content += part.text;
-                    if (part.type === 'image_url') {
+                    if (!stripImages && part.type === 'image_url') {
                         const base64 = part.image_url.url.split(',')[1];
                         if (!cleanMsg.images) cleanMsg.images = [];
                         cleanMsg.images.push(base64);

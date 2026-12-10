@@ -157,3 +157,176 @@ export function promptDialog({ title, label, placeholder = '', defaultValue = ''
     });
   });
 }
+
+export function openIssueReportModal({ onFetchPreview, onSubmit } = {}) {
+  return new Promise((resolve) => {
+    if (activeDialog) {
+      activeDialog.close(false);
+    }
+
+    const body = document.createElement('div');
+
+    const categoryLabel = document.createElement('label');
+    categoryLabel.className = 'sa-modal-field-label';
+    categoryLabel.textContent = 'Category';
+    const categorySelect = document.createElement('select');
+    categorySelect.className = 'sa-modal-select';
+    [
+      { value: 'bug', label: 'Bug' },
+      { value: 'provider', label: 'Provider / Model issue' },
+      { value: 'feature', label: 'Feature request' },
+      { value: 'other', label: 'Other' }
+    ].forEach((opt) => {
+      const optionEl = document.createElement('option');
+      optionEl.value = opt.value;
+      optionEl.textContent = opt.label;
+      categorySelect.appendChild(optionEl);
+    });
+    body.append(categoryLabel, categorySelect);
+
+    const noteLabel = document.createElement('label');
+    noteLabel.className = 'sa-modal-field-label';
+    noteLabel.textContent = 'Description';
+    const noteTextarea = document.createElement('textarea');
+    noteTextarea.className = 'sa-modal-textarea';
+    noteTextarea.maxLength = 1000;
+    noteTextarea.placeholder = 'Describe the issue or feedback...';
+    body.append(noteLabel, noteTextarea);
+
+    const privacyNote = document.createElement('p');
+    privacyNote.className = 'sa-modal-privacy';
+    privacyNote.textContent = 'No API keys, screenshots, prompts, or page URLs are sent.';
+    body.appendChild(privacyNote);
+
+    const diagnosticsDetails = document.createElement('details');
+    diagnosticsDetails.className = 'sa-modal-diagnostics';
+    const diagnosticsSummary = document.createElement('summary');
+    diagnosticsSummary.textContent = 'Included diagnostics';
+    const diagnosticsPre = document.createElement('pre');
+    diagnosticsPre.textContent = 'Loading diagnostics...';
+    diagnosticsDetails.append(diagnosticsSummary, diagnosticsPre);
+    body.appendChild(diagnosticsDetails);
+
+    const errorLine = document.createElement('p');
+    errorLine.className = 'sa-modal-error';
+    body.appendChild(errorLine);
+
+    const { overlay, dialog, confirmButton, cancelButton } = buildModal({
+      title: 'Report an issue',
+      body,
+      confirmText: 'Send report',
+      cancelText: 'Cancel'
+    });
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'sa-modal-btn sa-modal-btn-secondary';
+    copyBtn.textContent = 'Copy details';
+    copyBtn.style.display = 'none';
+    confirmButton.parentElement.insertBefore(copyBtn, cancelButton);
+
+    let settled = false;
+    let cachedPreview = '';
+
+    const loadPreview = async () => {
+      try {
+        const preview = await onFetchPreview?.({
+          category: categorySelect.value,
+          userNote: noteTextarea.value.trim()
+        });
+        cachedPreview = preview ? JSON.stringify(preview, null, 2) : '';
+      } catch {
+        cachedPreview = '';
+      }
+      diagnosticsPre.textContent = cachedPreview || 'Unavailable';
+    };
+
+    diagnosticsDetails.addEventListener('toggle', () => {
+      if (diagnosticsDetails.open) {
+        void loadPreview();
+      }
+    });
+
+    const close = (result) => {
+      if (settled) return;
+      settled = true;
+      overlay.remove();
+      document.removeEventListener('keydown', onKeydown, true);
+      activeDialog = null;
+      resolve(result);
+    };
+
+    const onKeydown = (e) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        close(false);
+      }
+    };
+
+    overlay.addEventListener('mousedown', (e) => {
+      if (e.target === overlay) {
+        close(false);
+      }
+    });
+
+    cancelButton.addEventListener('click', () => close(false));
+
+    copyBtn.addEventListener('click', async () => {
+      if (!cachedPreview) {
+        await loadPreview();
+      }
+      try {
+        await navigator.clipboard.writeText(cachedPreview || noteTextarea.value.trim());
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => { copyBtn.textContent = 'Copy details'; }, 1800);
+      } catch {
+        errorLine.textContent = 'Could not copy to clipboard.';
+        errorLine.style.display = 'block';
+      }
+    });
+
+    confirmButton.addEventListener('click', async () => {
+      const userNote = noteTextarea.value.trim();
+      if (!userNote) {
+        errorLine.textContent = 'Please enter a short description before sending.';
+        errorLine.style.display = 'block';
+        noteTextarea.focus();
+        return;
+      }
+
+      errorLine.style.display = 'none';
+      confirmButton.disabled = true;
+      cancelButton.disabled = true;
+      noteTextarea.disabled = true;
+      categorySelect.disabled = true;
+      confirmButton.textContent = 'Sending...';
+
+      try {
+        const result = await onSubmit?.({
+          category: categorySelect.value,
+          userNote
+        });
+
+        if (result?.success) {
+          close(true);
+          return;
+        }
+        throw new Error(result?.error || 'Could not send report.');
+      } catch (err) {
+        confirmButton.disabled = false;
+        cancelButton.disabled = false;
+        noteTextarea.disabled = false;
+        categorySelect.disabled = false;
+        confirmButton.textContent = 'Send report';
+        errorLine.textContent = err?.message || 'Could not send report.';
+        errorLine.style.display = 'block';
+        copyBtn.style.display = 'inline-block';
+      }
+    });
+
+    document.addEventListener('keydown', onKeydown, true);
+    document.body.appendChild(overlay);
+    activeDialog = { close };
+    requestAnimationFrame(() => noteTextarea.focus());
+  });
+}

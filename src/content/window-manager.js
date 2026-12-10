@@ -26,13 +26,14 @@ const WindowManager = {
      * Initialize window manager settings from storage
      */
     init() {
-        chrome.storage.local.get(['maxCompareWindows', 'windowOpacity'], (res) => {
+        getContentPrefs(['maxCompareWindows', 'windowOpacity']).then((res) => {
             if (res.maxCompareWindows) this.maxWindows = res.maxCompareWindows;
             if (res.windowOpacity !== undefined) this.windowOpacity = Number(res.windowOpacity);
         });
 
-        chrome.storage.onChanged.addListener((changes, areaName) => {
-            if (areaName !== 'local') return;
+        chrome.runtime.onMessage.addListener((request) => {
+            if (request?.action !== 'UI_PREFERENCES_CHANGED' || !request.changes) return;
+            const changes = request.changes;
 
             if (changes.maxCompareWindows) {
                 this.maxWindows = changes.maxCompareWindows.newValue || 4;
@@ -227,10 +228,12 @@ const WindowManager = {
      * @param {Object} senderUI - The sending window instance
      */
     broadcastFollowUp(text, senderUI) {
-        chrome.storage.local.get(['sidePanelSession'], (storage) => {
-            const hasSidebarSession = Array.isArray(storage.sidePanelSession?.chatHistory) && storage.sidePanelSession.chatHistory.length > 0;
-            const totalTargets = this.windows.length + (hasSidebarSession ? 1 : 0);
-            this.beginResponseBatch(totalTargets);
+        chrome.runtime.sendMessage({ action: 'HAS_SIDE_PANEL_SESSION' })
+            .then((res) => Boolean(res?.hasSession))
+            .catch(() => false)
+            .then((hasSidebarSession) => {
+                const totalTargets = this.windows.length + (hasSidebarSession ? 1 : 0);
+                this.beginResponseBatch(totalTargets);
 
             if (totalTargets <= 1) {
                 const mode = senderUI.currentMode || 'short';

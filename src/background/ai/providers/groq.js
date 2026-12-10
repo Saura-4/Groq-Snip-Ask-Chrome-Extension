@@ -1,4 +1,4 @@
-import { normalizeProviderScopedModelName } from '../../models/model-routing.js';
+import { isAutoGuestModel, normalizeProviderScopedModelName } from '../../models/model-routing.js';
 import { AbstractAIService } from '../base-service.js';
 import { normalizeProviderErrorMessage } from '../errors.js';
 import { getBudgetedMessages, getMaxTokensForMode } from '../token-budget.js';
@@ -6,12 +6,49 @@ import { CLOUD_TIMEOUT_MS, fetchWithTimeout } from '../transport.js';
 import { streamChatCompletions } from '../streaming.js';
 import { createTextSnipMessage, stripThinkingTags } from '../text-utils.js';
 
+const GROQ_AUTO_TEXT_CHAIN = [
+    'openai/gpt-oss-20b',
+    'openai/gpt-oss-120b',
+    'qwen/qwen3.8-27b'
+];
+const GROQ_AUTO_VISION_MODEL = 'qwen/qwen3.8-27b';
+
 function isQwenReasoningModel(modelName) {
     return typeof modelName === 'string' && /qwen3\.[68]-27b/.test(modelName.toLowerCase());
 }
 
 function isGptOssModel(modelName) {
     return typeof modelName === 'string' && modelName.toLowerCase().includes('gpt-oss');
+}
+
+function isGroqVisionModel(modelName) {
+    if (typeof modelName !== 'string') return false;
+    const lower = modelName.toLowerCase();
+    return lower.includes('qwen3.8') ||
+        lower.includes('qwen3.6') ||
+        lower.includes('muse-spark') ||
+        lower.includes('llama-4') ||
+        lower.includes('llama4') ||
+        lower.includes('-vl') ||
+        lower.includes('vision');
+}
+
+function hasImageParts(messages) {
+    return Array.isArray(messages) && messages.some(
+        (msg) => Array.isArray(msg?.content) && msg.content.some((part) => part?.type === 'image_url')
+    );
+}
+
+function stripImageParts(messages) {
+    return messages.map((msg) => {
+        if (!Array.isArray(msg?.content)) return msg;
+        const textParts = msg.content.filter((part) => part?.type === 'text').map((part) => part.text);
+        return { ...msg, content: textParts.join('\n') || 'Analyze this content.' };
+    });
+}
+
+function resolveGroqAutoCandidates(messages) {
+    return hasImageParts(messages) ? [GROQ_AUTO_VISION_MODEL] : [...GROQ_AUTO_TEXT_CHAIN];
 }
 
 // Reasoning models spend completion tokens on hidden reasoning before any
@@ -58,35 +95,46 @@ function buildGroqRequestBody({ messages, model, mode }) {
     return requestBody;
 }
 
+function isNonRetryableGroqError(error) {
+    const msg = (error?.message || '').toLowerCase();
+    return msg.includes('invalid groq api key') ||
+        msg.includes('access denied') ||
+        msg.includes('out of credit') ||
+        msg.includes('cancelled') ||
+        msg.includes('aborted');
+}
+
 class GroqService extends AbstractAIService {
     constructor(apiKey, modelName, interactionMode, customPrompt, customModes) {
         super(apiKey, modelName, interactionMode, customPrompt, customModes);
-        this.actualModel = normalizeProviderScopedModelName(modelName) || "qwen/qwen3.8-27b";
+        this.isAutoModel = isAutoGuestModel(modelName);
+        this.actualModel = this.isAutoModel
+            ? GROQ_AUTO_VISION_MODEL
+            : (normalizeProviderScopedModelName(modelName) || GROQ_AUTO_VISION_MODEL);
         this.API_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions";
     }
 
-    async chat(messages, signal = null, onDelta = null) {
-        const finalMessages = [...messages];
-        if (finalMessages.length === 0 || finalMessages[0].role !== 'system') {
-            finalMessages.unshift({ role: "system", content: this._getSystemInstruction() });
-        }
-        const requestMessages = getBudgetedMessages(finalMessages, this.actualModel, this.mode);
+    async _chatWithCandidate(finalMessages, candidateModel, signal, onDelta) {
+        const visionSafeMessages = isGroqVisionModel(candidateModel)
+            ? finalMessages
+            : stripImageParts(finalMessages);
+        const requestMessages = getBudgetedMessages(visionSafeMessages, candidateModel, this.mode);
 
         const requestBody = buildGroqRequestBody({
             messages: requestMessages,
-            model: this.actualModel,
+            model: candidateModel,
             mode: this.mode
         });
 
-        const requestInit = {
-            method: "POST",
-            headers: { "Authorization": `Bearer ${this.apiKey}`, "Content-Type": "application/json" },
+        const headers = {
+            "Authorization": `Bearer ${this.apiKey}`,
+            "Content-Type": "application/json"
         };
 
         if (typeof onDelta === 'function') {
             const result = await streamChatCompletions({
                 url: this.API_ENDPOINT,
-                headers: requestInit.headers,
+                headers,
                 body: requestBody,
                 onDelta,
                 signal,
@@ -99,18 +147,23 @@ class GroqService extends AbstractAIService {
             }
             return {
                 text: streamedText,
-                model: result.model || this.actualModel,
+                model: result.model || candidateModel,
                 tokenUsage: result.tokenUsage
             };
         }
 
         const response = await fetchWithTimeout(this.API_ENDPOINT, {
-            ...requestInit,
+            method: "POST",
+            headers,
             body: JSON.stringify(requestBody)
         }, CLOUD_TIMEOUT_MS, signal);
 
         const data = await response.json();
-        if (!response.ok) throw new Error(normalizeProviderErrorMessage(response, data, 'Groq'));
+        if (!response.ok) {
+            const err = new Error(normalizeProviderErrorMessage(response, data, 'Groq'));
+            err.status = response.status;
+            throw err;
+        }
 
         const rawContent = data.choices?.[0]?.message?.content;
         const text = stripThinkingTags(rawContent);
@@ -121,13 +174,54 @@ class GroqService extends AbstractAIService {
 
         return {
             text,
-            model: data.model || this.actualModel,
+            model: data.model || candidateModel,
             tokenUsage: {
                 promptTokens: usage.prompt_tokens || 0,
                 completionTokens: usage.completion_tokens || 0,
                 totalTokens: usage.total_tokens || 0
             }
         };
+    }
+
+    async chat(messages, signal = null, onDelta = null) {
+        const finalMessages = [...messages];
+        if (finalMessages.length === 0 || finalMessages[0].role !== 'system') {
+            finalMessages.unshift({ role: "system", content: this._getSystemInstruction() });
+        }
+
+        const candidateModels = this.isAutoModel
+            ? resolveGroqAutoCandidates(finalMessages)
+            : [this.actualModel];
+
+        let lastError = null;
+        for (let i = 0; i < candidateModels.length; i++) {
+            const candidateModel = candidateModels[i];
+            const hasMoreCandidates = i < candidateModels.length - 1;
+            let emittedDelta = false;
+            const wrappedOnDelta = typeof onDelta === 'function'
+                ? (delta) => {
+                    emittedDelta = true;
+                    onDelta(delta);
+                }
+                : null;
+
+            try {
+                return await this._chatWithCandidate(finalMessages, candidateModel, signal, wrappedOnDelta);
+            } catch (error) {
+                lastError = error;
+                const canRetry = hasMoreCandidates &&
+                    !signal?.aborted &&
+                    !emittedDelta &&
+                    error?.status !== 401 &&
+                    error?.status !== 403 &&
+                    !isNonRetryableGroqError(error);
+                if (!canRetry) {
+                    throw error;
+                }
+            }
+        }
+
+        throw lastError || new Error('Groq request failed. Please try again.');
     }
 
     async askImage(base64Image, signal = null) {
@@ -150,4 +244,10 @@ class GroqService extends AbstractAIService {
     }
 }
 
-export { GroqService, buildGroqRequestBody, isQwenReasoningModel };
+export {
+    GroqService,
+    buildGroqRequestBody,
+    isGroqVisionModel,
+    isQwenReasoningModel,
+    resolveGroqAutoCandidates
+};

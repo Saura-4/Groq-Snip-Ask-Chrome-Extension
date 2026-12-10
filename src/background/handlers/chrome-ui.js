@@ -1,4 +1,5 @@
-import { getStorage } from '../core/storage.js';
+import { enforceTrustedStorageAccess, getStorage } from '../core/storage.js';
+import { cleanupDisabledProviderKeys } from '../core/key-cleanup.js';
 import { CONTENT_SCRIPT_FILES, isRestrictedPage } from '../core/content-script-files.js';
 
 const ASK_AI_MENU_ID = 'askAI';
@@ -118,6 +119,9 @@ async function sendMessageWithInjectionFallback(tab, message) {
 
 export function registerChromeUiHandlers() {
     chrome.runtime.onInstalled.addListener(async (details) => {
+        await enforceTrustedStorageAccess();
+        await cleanupDisabledProviderKeys();
+
         if (details.reason === 'install') {
             chrome.tabs.create({ url: chrome.runtime.getURL('src/setupguide/setupguide.html') });
         }
@@ -126,6 +130,8 @@ export function registerChromeUiHandlers() {
     });
 
     chrome.runtime.onStartup.addListener(() => {
+        void enforceTrustedStorageAccess();
+        void cleanupDisabledProviderKeys();
         void ensureAskAiContextMenu();
     });
 

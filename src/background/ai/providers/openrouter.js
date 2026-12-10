@@ -108,10 +108,20 @@ class OpenRouterService extends AbstractAIService {
 
     _isVisionModel() {
         const lower = this.actualModel.toLowerCase();
-        return lower.includes('vision') ||
+        return lower === 'openrouter/free' ||
+            lower.includes('vision') ||
             lower.includes('vl') ||
             lower.includes('llava') ||
-            lower.includes('llama-4');
+            lower.includes('llama-4') ||
+            lower.includes('gemma-4') ||
+            lower.includes('gemini') ||
+            lower.includes('gpt-5') ||
+            lower.includes('gpt-6') ||
+            lower.includes('kimi') ||
+            lower.includes('glm-5') ||
+            lower.includes('muse-spark') ||
+            lower.includes('muse-wonder') ||
+            lower.includes('deepseek-flash');
     }
 
     async askImage(base64Image, signal = null) {

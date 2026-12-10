@@ -52,7 +52,7 @@ async function retryAssistantWithVision(ui, index) {
             }
             ui.onSessionChanged?.();
         } else if (typeof showErrorToast === 'function') {
-            showErrorToast("Vision retry failed: " + (response?.error || "Unknown error"));
+            showErrorToast("Vision retry failed: " + (response?.error || "Unknown error"), { source: 'vision-retry', model: 'groq:auto', mode: ui.currentMode });
         } else {
             console.warn("Vision retry failed:", response?.error || "Unknown error");
         }
@@ -60,7 +60,7 @@ async function retryAssistantWithVision(ui, index) {
         ui.removeTypingIndicator();
         if (ui._requestCancelled) return;
         if (typeof showErrorToast === 'function') {
-            showErrorToast("Vision retry failed: " + (error?.message || String(error)));
+            showErrorToast("Vision retry failed: " + (error?.message || String(error)), { source: 'vision-retry', model: 'groq:auto', mode: ui.currentMode });
         } else {
             console.warn("Vision retry failed:", error);
         }
@@ -135,12 +135,24 @@ async function regenerateChatResponseAt(ui, index) {
 
         if (!isAutoGuestModel && isVisionModel(ui.currentModel)) {
             if (imagesToSend.length > 0) {
-                // Use multi-image if multiple, single image otherwise
-                if (imagesToSend.length === 1) {
+                if (userMsgIndex === 0 && imagesToSend.length === 1) {
                     response = await chrome.runtime.sendMessage({
                         action: "ASK_AI",
                         model: ui.currentModel,
                         base64Image: imagesToSend[0],
+                        mode: ui.currentMode,
+                        requestId
+                    });
+                } else if (userMsgIndex > 0 && !ui.isGuestMode && typeof formatChatHistoryForApi === 'function') {
+                    // Preserve multi-turn follow-up conversation and images for BYOK vision models.
+                    response = await chrome.runtime.sendMessage({
+                        action: "CONTINUE_CHAT",
+                        model: ui.currentModel,
+                        history: formatChatHistoryForApi(
+                            ui.chatHistory.slice(0, userMsgIndex + 1),
+                            ui._getModelDisplayName.bind(ui),
+                            { includeVisionImages: true }
+                        ),
                         mode: ui.currentMode,
                         requestId
                     });
@@ -175,12 +187,16 @@ async function regenerateChatResponseAt(ui, index) {
                 } else {
                     // OCR all images and build context
                     for (const img of imagesToSend) {
-                        const ocrResult = await chrome.runtime.sendMessage({
-                            action: "PERFORM_OCR",
-                            base64Image: img
-                        });
-                        if (ocrResult?.success && ocrResult.text) {
-                            ocrTextParts.push(ocrResult.text);
+                        try {
+                            const ocrResult = await chrome.runtime.sendMessage({
+                                action: "PERFORM_OCR",
+                                base64Image: img
+                            });
+                            if (ocrResult?.success && ocrResult.text) {
+                                ocrTextParts.push(ocrResult.text);
+                            }
+                        } catch {
+                            // Fall back cleanly to text history if OCR fails.
                         }
                     }
                 }

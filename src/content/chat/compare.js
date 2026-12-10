@@ -10,13 +10,13 @@
 async function spawnCompareWindowFor(ui) {
     if (ui.isGuestMode) {
         if (typeof showErrorToast === 'function') {
-            showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.');
+            showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.', { reportable: false });
         }
         return;
     }
 
     if (WindowManager.isMaxReached()) {
-        showErrorToast(`Maximum ${WindowManager.maxWindows} comparison windows allowed`);
+        showErrorToast(`Maximum ${WindowManager.maxWindows} comparison windows allowed`, { reportable: false });
         return;
     }
 
@@ -30,7 +30,7 @@ async function spawnCompareWindowFor(ui) {
     }
 
     if (lastAssistantIndex === -1) {
-        showErrorToast("No response to compare yet");
+        showErrorToast("No response to compare yet", { reportable: false });
         return;
     }
 

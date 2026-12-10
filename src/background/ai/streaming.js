@@ -1,7 +1,7 @@
 // src/background/ai/streaming.js
 // SSE / NDJSON streaming transport helpers for provider-side delta streaming.
 
-import { formatRateLimitMessage, getProviderApiMessage } from './errors.js';
+import { normalizeProviderErrorMessage } from './errors.js';
 
 const STREAM_FIRST_BYTE_TIMEOUT_MS = 45000;
 
@@ -286,16 +286,12 @@ async function streamOllamaChat({ url, headers, body, onDelta = null, signal = n
 }
 
 function normalizeStreamErrorText(response, data, providerName) {
-    if (response?.status === 429) {
-        return formatRateLimitMessage(response, data, providerName || 'the provider');
-    }
-    const apiMessage = getProviderApiMessage(data);
-    if (apiMessage) return apiMessage;
-    return `Request failed with status ${response?.status}.`;
+    return normalizeProviderErrorMessage(response, data, providerName || 'the provider');
 }
 
 export {
     STREAM_FIRST_BYTE_TIMEOUT_MS,
+    normalizeStreamErrorText,
     streamChatCompletions,
     streamGeminiContent,
     streamOllamaChat,

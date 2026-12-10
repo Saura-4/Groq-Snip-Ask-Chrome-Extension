@@ -1,9 +1,40 @@
 const REQUEST_TOO_LARGE_MESSAGE = 'This request is too large for the selected model. Try a smaller snip, fewer images, or a shorter chat.';
 const DEFAULT_GUEST_ERROR_MESSAGE = 'Guest Mode service error. Please try again later.';
 
+function escapeRegExp(value) {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Strip provider API keys or bearer tokens if an upstream error echoes headers
+ * or credential strings back in the response body.
+ */
+function redactSecrets(text, knownSecrets = []) {
+    if (typeof text !== 'string' || !text) return text;
+
+    let sanitized = text
+        .replace(/Bearer\s+[A-Za-z0-9._-]{12,}/gi, 'Bearer [REDACTED]')
+        .replace(/\b(?:sk-or-[A-Za-z0-9_-]{8,}|sk-proj-[A-Za-z0-9_-]{8,}|sk-[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{10,}|csk-[A-Za-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,})\b/g, '[REDACTED]');
+
+    if (Array.isArray(knownSecrets) && knownSecrets.length > 0) {
+        const uniqueSecrets = [...new Set(
+            knownSecrets
+                .filter((secret) => typeof secret === 'string')
+                .map((secret) => secret.trim())
+                .filter((secret) => secret.length >= 6)
+        )].sort((a, b) => b.length - a.length);
+
+        for (const secret of uniqueSecrets) {
+            sanitized = sanitized.replace(new RegExp(escapeRegExp(secret), 'g'), '[REDACTED]');
+        }
+    }
+
+    return sanitized;
+}
+
 function extractErrorMessage(errorLike, fallback = DEFAULT_GUEST_ERROR_MESSAGE) {
     if (!errorLike) return fallback;
-    if (typeof errorLike === 'string') return errorLike;
+    if (typeof errorLike === 'string') return redactSecrets(errorLike);
 
     if (Array.isArray(errorLike)) {
         const parts = errorLike
@@ -25,7 +56,7 @@ function extractErrorMessage(errorLike, fallback = DEFAULT_GUEST_ERROR_MESSAGE) 
         return values.join(' ').trim() || fallback;
     }
 
-    return String(errorLike);
+    return redactSecrets(String(errorLike));
 }
 
 function isContextLimitErrorMessage(errorLike) {
@@ -70,13 +101,13 @@ function isInsufficientBalanceMessage(errorLike) {
 }
 
 function getProviderApiMessage(data) {
-    return [
+    return redactSecrets([
         typeof data?.error === 'string' ? data.error : null,
         data?.error?.message,
         data?.error?.status,
         data?.message,
         data?.detail
-    ].filter(Boolean).map(String).join(' ');
+    ].filter(Boolean).map(String).join(' '));
 }
 
 /**
@@ -222,7 +253,7 @@ function normalizeProviderErrorMessage(response, data, provider) {
         return 'Network error. Please check your internet connection.';
     }
 
-    return apiMessage || `${provider} error (${status})`;
+    return redactSecrets(apiMessage) || `${provider} error (${status})`;
 }
 
 export {
@@ -232,5 +263,6 @@ export {
     getProviderApiMessage,
     isContextLimitErrorMessage,
     isInsufficientBalanceMessage,
-    normalizeProviderErrorMessage
+    normalizeProviderErrorMessage,
+    redactSecrets
 };

@@ -81,7 +81,7 @@ async function renderSession(session) {
             sidePanelUi.compareBtn.onclick = async () => {
                 if (sidePanelUi.isGuestMode) {
                     if (typeof showErrorToast === 'function') {
-                        showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.');
+                        showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.', { reportable: false });
                     }
                     return;
                 }
@@ -92,11 +92,11 @@ async function renderSession(session) {
                         sourceModel: sidePanelUi.currentModel || null
                     });
                     if (!result?.success && typeof showErrorToast === 'function') {
-                        showErrorToast(result?.error || 'Could not open compare window.');
+                        showErrorToast(result?.error || 'Could not open compare window.', { source: 'sidepanel-compare', model: sidePanelUi.currentModel, mode: sidePanelUi.currentMode });
                     }
                 } catch (error) {
                     if (typeof showErrorToast === 'function') {
-                        showErrorToast(error?.message || 'Could not open compare window.');
+                        showErrorToast(error?.message || 'Could not open compare window.', { source: 'sidepanel-compare', model: sidePanelUi.currentModel, mode: sidePanelUi.currentMode });
                     }
                 }
             };
@@ -153,6 +153,9 @@ async function renderSession(session) {
     sidePanelUi.hydrateFromSession(session, { isSidePanelHost: true });
     sidePanelUi.setDisplayMode('sidebar');
     sidePanelUi._lastRenderedTimestamp = session.lastUpdated || null;
+    if (!Array.isArray(session.availableModels) || session.availableModels.length === 0) {
+        void sidePanelUi.refreshAvailableModels();
+    }
     void sidePanelHost.markAlive();
 }
 
@@ -203,6 +206,17 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 sidePanelUi.setInputDisabled(false);
             }
         })();
+        return true;
+    }
+
+    if (request.action === 'AVAILABLE_MODELS_CHANGED') {
+        if (!sidePanelUi || typeof sidePanelUi.refreshAvailableModels !== 'function') {
+            sendResponse({ success: true });
+            return false;
+        }
+        sidePanelUi.refreshAvailableModels()
+            .then(() => sendResponse({ success: true }))
+            .catch(() => sendResponse({ success: false }));
         return true;
     }
 
