@@ -1,6 +1,6 @@
 import { promptDialog } from './popup-dialogs.js';
 import { OPENAI_COMPATIBLE_PROVIDERS } from '../../background/models/provider-registry.js';
-import { getActiveByokProviders } from '../../background/models/models-config.js';
+import { BYOK_AUTO_MODEL, getActiveByokProviders } from '../../background/models/models-config.js';
 
 export function getProvidersToShow(enabledProviders, isGuestModeActive, guestModeProviders, credentialStorage = null) {
   if (isGuestModeActive === true) {
@@ -23,6 +23,7 @@ export function populateModelSelect({
 }) {
   modelSelect.innerHTML = '';
 
+  const providerGroups = [];
   for (const [provider, models] of Object.entries(mergedModels)) {
     if (!providersToShow[provider]) {
       continue;
@@ -52,8 +53,20 @@ export function populateModelSelect({
       optgroup.appendChild(option);
     });
 
-    modelSelect.appendChild(optgroup);
+    providerGroups.push(optgroup);
   }
+
+  if (!isGuestModeActive && providerGroups.length > 0) {
+    const autoGroup = document.createElement('optgroup');
+    autoGroup.label = 'Auto Mode';
+    const autoOption = document.createElement('option');
+    autoOption.value = BYOK_AUTO_MODEL;
+    autoOption.textContent = 'Auto';
+    autoGroup.appendChild(autoOption);
+    modelSelect.appendChild(autoGroup);
+  }
+
+  providerGroups.forEach((optgroup) => modelSelect.appendChild(optgroup));
 
   if (selectedModel && [...modelSelect.options].some((option) => option.value === selectedModel)) {
     modelSelect.value = selectedModel;
@@ -61,8 +74,12 @@ export function populateModelSelect({
   }
 
   if (modelSelect.options.length > 0) {
-    modelSelect.selectedIndex = 0;
-    return { selectedModel: modelSelect.value, didAutoSelect: true };
+    const concreteOption = !isGuestModeActive
+      ? [...modelSelect.options].find((option) => option.value && option.value !== BYOK_AUTO_MODEL)
+      : null;
+    const fallbackValue = concreteOption ? concreteOption.value : modelSelect.options[0].value;
+    modelSelect.value = fallbackValue;
+    return { selectedModel: fallbackValue, didAutoSelect: true };
   }
 
   const emptyOption = document.createElement('option');
@@ -422,7 +439,7 @@ export async function promptForCustomModel(model) {
   // Registry providers (DeepSeek, Cerebras, Z.AI, Moonshot, Meta) all share the
   // same "<provider>:custom" flow, described in models/provider-registry.js.
   for (const config of Object.values(OPENAI_COMPATIBLE_PROVIDERS)) {
-    if (model !== `${config.id}:custom`) continue;
+    if (model !== `${config.id}:custom` || !config.customModel) continue;
 
     const name = await promptDialog({
       title: config.customModel.title,

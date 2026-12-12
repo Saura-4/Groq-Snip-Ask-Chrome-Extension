@@ -131,7 +131,7 @@ async function regenerateChatResponseAt(ui, index) {
         }
 
         // Check if we need to include image data for vision models
-        const isAutoGuestModel = ui.currentModel === 'groq:auto';
+        const isAutoGuestModel = ui.currentModel === 'groq:auto' || ui.currentModel === 'byok:auto';
 
         if (!isAutoGuestModel && isVisionModel(ui.currentModel)) {
             if (imagesToSend.length > 0) {
@@ -180,10 +180,12 @@ async function regenerateChatResponseAt(ui, index) {
             // Non-vision model - need to use OCR text if there are images
             if (imagesToSend.length > 0) {
                 let ocrTextParts = [];
+                let bestEffortAutoOcrText = '';
 
                 if (isAutoGuestModel) {
                     const autoOcr = await collectReliableAutoOcrText(ui, imagesToSend, 'regenerate');
                     ocrTextParts = autoOcr.reliable ? autoOcr.textParts : [];
+                    bestEffortAutoOcrText = autoOcr.fallbackText || '';
                 } else {
                     // OCR all images and build context
                     for (const img of imagesToSend) {
@@ -222,7 +224,7 @@ async function regenerateChatResponseAt(ui, index) {
                     const textContext = buildApiHistoryFromChat(ui.chatHistory, userMsgIndex)
                         .map(m => `${m.role}: ${m.content}`)
                         .join('\n');
-                    response = await sendAutoVisionFallback(ui, imagesToSend, textContext, requestId);
+                    response = await sendAutoVisionFallback(ui, imagesToSend, textContext, requestId, bestEffortAutoOcrText);
                 } else {
                     // OCR failed, use text history as fallback
                     response = await chrome.runtime.sendMessage({
@@ -290,6 +292,8 @@ function logAutoOcrFallback(context, ocrResult) {
 
 async function collectReliableAutoOcrText(ui, images, context) {
     const ocrTextParts = [];
+    const fallbackTextParts = [];
+    let allReliable = images.length > 0;
 
     for (const img of images) {
         let ocrResult;
@@ -303,29 +307,37 @@ async function collectReliableAutoOcrText(ui, images, context) {
                 reason: 'ocr_request_failed',
                 error: error?.message || String(error)
             });
-            return { reliable: false, textParts: [] };
+            return { reliable: false, textParts: [], fallbackText: fallbackTextParts.join('\n---\n') };
+        }
+
+        if (typeof ocrResult?.text === 'string' && ocrResult.text.trim()) {
+            fallbackTextParts.push(ocrResult.text.trim());
         }
 
         if (!isReliableAutoOcrResult(ocrResult)) {
             logAutoOcrFallback(context, ocrResult);
-            return { reliable: false, textParts: [] };
+            allReliable = false;
+            continue;
         }
 
         ocrTextParts.push(ocrResult.text);
     }
 
     return {
-        reliable: ocrTextParts.length > 0,
-        textParts: ocrTextParts
+        reliable: allReliable && ocrTextParts.length > 0,
+        textParts: allReliable ? ocrTextParts : [],
+        fallbackText: fallbackTextParts.join('\n---\n')
     };
 }
 
-async function sendAutoVisionFallback(ui, images, textContext, requestId) {
+async function sendAutoVisionFallback(ui, images, textContext, requestId, ocrText = null) {
+    const isByokAuto = ui.currentModel === 'byok:auto';
     if (images.length === 1 && !textContext) {
         return chrome.runtime.sendMessage({
             action: "ASK_AI",
             model: ui.currentModel,
             base64Image: images[0],
+            ocrText: isByokAuto ? ocrText : null,
             mode: ui.currentMode,
             requestId
         });
@@ -336,6 +348,7 @@ async function sendAutoVisionFallback(ui, images, textContext, requestId) {
         model: ui.currentModel,
         images,
         textContext,
+        ocrText: isByokAuto ? ocrText : null,
         mode: ui.currentMode,
         requestId
     });

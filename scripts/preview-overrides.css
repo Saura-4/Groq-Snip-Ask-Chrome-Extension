@@ -1,0 +1,82 @@
+/* Preview iframe container adjustments — keeps real extension UI 100% intact
+   while allowing responsive fluid width and clip-free height inside iframes. */
+
+html,
+body {
+  width: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: auto !important;
+  overflow-x: hidden !important;
+}
+
+#mainView {
+  max-width: 100%;
+}
+
+.settings-panel {
+  width: 100% !important;
+  max-width: 100% !important;
+}
+
+/* Right iframe (?view=settings): match Popup height and scroll inside .settings-panel */
+html[data-preview-view="settings"],
+html[data-preview-view="settings"] body {
+  height: 100% !important;
+  overflow: hidden !important;
+}
+
+html[data-preview-view="settings"] #mainView {
+  display: none !important;
+}
+
+html[data-preview-view="settings"] body.settings-open {
+  width: 100% !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  overflow: hidden !important;
+}
+
+html[data-preview-view="settings"] .settings-panel {
+  position: static !important;
+  inset: auto !important;
+  transform: none !important;
+  visibility: visible !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+  border-right: none !important;
+  box-shadow: none !important;
+}
+
+html[data-preview-view="settings"] .settings-header .close-btn {
+  display: none !important;
+}
+
+/* Keep the 4 native Settings tabs fitting on one clean row at ~330-440px */
+@media (max-width: 460px) {
+  .settings-panel {
+    padding: 14px 12px !important;
+  }
+
+  .tabs {
+    scrollbar-width: none;
+  }
+
+  .tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .tab-btn {
+    padding: 6px 4px !important;
+    gap: 3px !important;
+    font-size: 9.5px !important;
+    letter-spacing: 0.2px !important;
+  }
+
+  .tab-btn svg {
+    width: 11px !important;
+    height: 11px !important;
+  }
+}

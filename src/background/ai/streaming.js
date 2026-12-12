@@ -1,7 +1,7 @@
 // src/background/ai/streaming.js
 // SSE / NDJSON streaming transport helpers for provider-side delta streaming.
 
-import { normalizeProviderErrorMessage } from './errors.js';
+import { createProviderHttpError, normalizeProviderErrorMessage } from './errors.js';
 
 const STREAM_FIRST_BYTE_TIMEOUT_MS = 45000;
 
@@ -21,7 +21,10 @@ async function openStreamingResponse(url, options = {}, timeoutMs = STREAM_FIRST
     if (externalSignal) {
         if (externalSignal.aborted) {
             clearTimeout(timeoutId);
-            throw new Error('Request cancelled.');
+            const err = new Error('Request cancelled.');
+            err.name = 'AbortError';
+            err.isCancelled = true;
+            throw err;
         }
         externalSignal.addEventListener('abort', onExternalAbort);
     }
@@ -39,7 +42,14 @@ async function openStreamingResponse(url, options = {}, timeoutMs = STREAM_FIRST
         clearTimeout(timeoutId);
         if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
         if (error.name === 'AbortError') {
-            throw new Error(timedOut ? 'Request timed out. Please try again.' : 'Request cancelled.');
+            const err = new Error(timedOut ? 'Request timed out. Please try again.' : 'Request cancelled.');
+            if (timedOut) {
+                err.isTimeout = true;
+            } else {
+                err.name = 'AbortError';
+                err.isCancelled = true;
+            }
+            throw err;
         }
         throw error;
     }
@@ -53,7 +63,10 @@ async function readStreamLines(response, externalSignal, onLine) {
     try {
         while (true) {
             if (externalSignal?.aborted) {
-                throw new Error('Request cancelled.');
+                const err = new Error('Request cancelled.');
+                err.name = 'AbortError';
+                err.isCancelled = true;
+                throw err;
             }
             const { done, value } = await reader.read();
             if (done) break;
@@ -117,7 +130,7 @@ async function streamChatCompletions({ url, headers, body, onDelta = null, signa
     try {
         if (!response.ok || !response.body) {
             const data = await response.json().catch(() => ({}));
-            throw new Error(normalizeStreamErrorText(response, data, providerName));
+            throw createProviderHttpError(response, data, providerName || 'the provider');
         }
 
         await consumeSSE(response, signal, (json) => {
@@ -161,7 +174,7 @@ async function streamOpenAIResponses({ url, headers, body, onDelta = null, signa
     try {
         if (!response.ok || !response.body) {
             const data = await response.json().catch(() => ({}));
-            throw new Error(normalizeStreamErrorText(response, data, providerName));
+            throw createProviderHttpError(response, data, providerName || 'the provider');
         }
 
         await consumeSSE(response, signal, (json) => {
@@ -209,7 +222,7 @@ async function streamGeminiContent({ url, headers, body, onDelta = null, signal 
     try {
         if (!response.ok || !response.body) {
             const data = await response.json().catch(() => ({}));
-            throw new Error(normalizeStreamErrorText(response, data, providerName));
+            throw createProviderHttpError(response, data, providerName || 'the provider');
         }
 
         await consumeSSE(response, signal, (json) => {
@@ -255,7 +268,9 @@ async function streamOllamaChat({ url, headers, body, onDelta = null, signal = n
 
     try {
         if (!response.ok || !response.body) {
-            throw new Error('Ollama Connection Failed. Is it running?');
+            const err = new Error('Ollama Connection Failed. Is it running?');
+            err.status = response?.status;
+            throw err;
         }
 
         await consumeNDJSON(response, signal, (json) => {

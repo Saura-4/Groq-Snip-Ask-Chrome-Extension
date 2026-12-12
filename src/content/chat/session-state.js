@@ -42,8 +42,15 @@
     }
 
     function createUserMetadata(apiResponse) {
-        const ocrText = getInitialUserText(apiResponse.initialUserMessage).trim();
-        if (apiResponse.usedOCR !== true || !apiResponse.base64Image || !ocrText) {
+        if (!apiResponse.base64Image) {
+            return null;
+        }
+        const fallbackOcrText = typeof apiResponse.ocrText === 'string' ? apiResponse.ocrText.trim() : '';
+        const ocrText = getInitialUserText(apiResponse.initialUserMessage).trim() || fallbackOcrText;
+        if (apiResponse.usedOCR !== true) {
+            return fallbackOcrText ? { usedOCR: false, ocrText: fallbackOcrText } : null;
+        }
+        if (!ocrText) {
             return null;
         }
         return {
@@ -119,7 +126,8 @@
         if (isGuestMode && availableModels.some((model) => model.value === 'groq:auto')) {
             return 'groq:auto';
         }
-        return availableModels[0].value;
+        const firstConcrete = availableModels.find((model) => model.value !== 'byok:auto' && model.value !== 'groq:auto');
+        return (firstConcrete || availableModels[0]).value;
     }
 
     function renderModelSelectOptions(modelSelect, availableModels, selectedModel) {

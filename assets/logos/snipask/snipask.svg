@@ -1,0 +1,139 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    
+    <linearGradient id="bladeLight" x1="25%" y1="15%" x2="70%" y2="85%">
+      <stop offset="0%" stop-color="#f4f7f9" />
+      <stop offset="60%" stop-color="#e3eaee" />
+      <stop offset="100%" stop-color="#c6d1d8" />
+    </linearGradient>
+    <linearGradient id="bladeMid" x1="20%" y1="20%" x2="80%" y2="85%">
+      <stop offset="0%" stop-color="#dce3e8" />
+      <stop offset="55%" stop-color="#bac6ce" />
+      <stop offset="100%" stop-color="#96a5b0" />
+    </linearGradient>
+
+    
+    <linearGradient id="boltMain" x1="65%" y1="5%" x2="35%" y2="95%">
+      <stop offset="0%" stop-color="#ff8c00" />
+      <stop offset="50%" stop-color="#ff6600" />
+      <stop offset="100%" stop-color="#f2490c" />
+    </linearGradient>
+    <linearGradient id="boltHighlight" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ffb31a" />
+      <stop offset="100%" stop-color="#ff7a00" />
+    </linearGradient>
+    <linearGradient id="boltShadow" x1="80%" y1="0%" x2="20%" y2="100%">
+      <stop offset="0%" stop-color="#ff3b14" />
+      <stop offset="100%" stop-color="#d92408" />
+    </linearGradient>
+
+    
+    <linearGradient id="handleLeft" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop offset="0%" stop-color="#ff6d12" />
+      <stop offset="55%" stop-color="#f54414" />
+      <stop offset="100%" stop-color="#d9260a" />
+    </linearGradient>
+    <linearGradient id="handleRight" x1="80%" y1="0%" x2="20%" y2="100%">
+      <stop offset="0%" stop-color="#ff6312" />
+      <stop offset="55%" stop-color="#f03d12" />
+      <stop offset="100%" stop-color="#d62409" />
+    </linearGradient>
+    <linearGradient id="ringHighlight" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#ff9436" stop-opacity="0.75" />
+      <stop offset="50%" stop-color="#ff5514" stop-opacity="0" />
+      <stop offset="100%" stop-color="#b81b04" stop-opacity="0.45" />
+    </linearGradient>
+
+    
+    <radialGradient id="pivotGrad" cx="35%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="65%" stop-color="#dce4ea" />
+      <stop offset="100%" stop-color="#9aa8b3" />
+    </radialGradient>
+  </defs>
+
+  
+  <g id="silver-blade">
+    
+    <path d="M 28,20 C 29,34 36,48 56,82 L 66,73 L 28,20 Z" fill="url(#bladeMid)" />
+    
+    <path d="M 28,20 C 31,32 39,46 58,76 L 65,71 L 28,20 Z" fill="url(#bladeLight)" />
+    
+    <path d="M 52,75 L 62,67 L 66,73 L 56,82 Z" fill="#8595a1" opacity="0.45" />
+  </g>
+
+  
+  <g id="right-handle">
+    
+    <path fill-rule="evenodd" fill="url(#handleRight)" d="
+      M 62,84
+      L 72,77
+      C 77,85 80,91 86,93
+      A 17.5,17.5 0 1,1 78.5,109
+      C 78.5,102 74,94 62,84 Z
+      M 95,99
+      A 10,10 0 1,0 95,119
+      A 10,10 0 1,0 95,99 Z
+    " />
+    
+    <path d="M 62,84 L 72,77 L 75,82 L 66,89 Z" fill="#a81904" opacity="0.5" />
+    
+    <circle cx="95" cy="109" r="14" fill="none" stroke="url(#ringHighlight)" stroke-width="3.5" />
+  </g>
+
+  
+  <g id="lightning-and-left-handle">
+    
+    <path fill-rule="evenodd" fill="url(#handleLeft)" d="
+      M 66,84
+      L 56,77
+      C 51,85 48,91 42,93
+      A 17.5,17.5 0 1,0 49.5,109
+      C 49.5,102 54,94 66,84 Z
+      M 33,99
+      A 10,10 0 1,0 33,119
+      A 10,10 0 1,0 33,99 Z
+    " />
+    <circle cx="33" cy="109" r="14" fill="none" stroke="url(#ringHighlight)" stroke-width="3.5" />
+
+    
+    <path d="
+      M 105,1
+      L 64,50
+      L 77,50
+      L 56,77
+      L 66,84
+      L 101,38
+      L 87,38
+      Z
+    " fill="url(#boltMain)" />
+
+    
+    <path d="
+      M 105,1
+      L 64,50
+      L 77,50
+      L 82,42
+      L 73,42
+      Z
+    " fill="url(#boltHighlight)" opacity="0.85" />
+
+    
+    <path d="
+      M 105,1
+      L 87,38
+      L 101,38
+      L 66,84
+      L 63,82
+      L 91,42
+      L 81,42
+      Z
+    " fill="url(#boltShadow)" opacity="0.85" />
+  </g>
+
+  
+  <g id="pivot">
+    <circle cx="64.2" cy="80.8" r="3.8" fill="#8c1c08" opacity="0.35" />
+    <circle cx="64" cy="80" r="3.6" fill="url(#pivotGrad)" />
+  </g>
+</svg>

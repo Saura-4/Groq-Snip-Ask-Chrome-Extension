@@ -324,12 +324,12 @@ class FloatingChatUI {
 
     /**
      * Apply window opacity setting
-     * @param {number} opacity - 0 to 100
+     * @param {number} opacity - 50 to 100
      */
     applyOpacity(opacity) {
         if (this.isSidePanelHost) return;
         const val = opacity !== undefined && opacity !== null ? Number(opacity) : 100;
-        const bounded = Math.max(0, Math.min(100, isNaN(val) ? 100 : val));
+        const bounded = Math.max(50, Math.min(100, Number.isFinite(val) ? val : 100));
         this.windowOpacity = bounded;
         const normalized = (bounded / 100).toString();
         if (this.container) {
@@ -1307,7 +1307,7 @@ class FloatingChatUI {
         chrome.runtime.sendMessage({ action: "CANCEL_AI_REQUEST", requestId });
 
         // Show stopped message
-        this.addMessage('assistant', '⏹ Response stopped by user.', this.currentModel, true);
+        this.addMessage('assistant', 'â¹ Response stopped by user.', this.currentModel, true);
 
         // Re-enable input since this window's response is done
         this._notifyRequestFinished();
@@ -1342,6 +1342,9 @@ class FloatingChatUI {
         if (!modelValue) return 'AI';
         const found = this.availableModels.find(m => m.value === modelValue);
         if (found) return found.name;
+        if (typeof modelValue === 'string' && modelValue.includes(' Â· ')) {
+            return modelValue;
+        }
         const guestVisionNames = {
             'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite',
             'gemini-3.1-flash-lite': 'Gemini 3.1 Flash Lite',
@@ -1512,8 +1515,8 @@ class FloatingChatUI {
         return collectReliableAutoOcrText(this, images, context);
     }
 
-    async _sendAutoVisionFallback(images, textContext, requestId) {
-        return sendAutoVisionFallback(this, images, textContext, requestId);
+    async _sendAutoVisionFallback(images, textContext, requestId, ocrText = null) {
+        return sendAutoVisionFallback(this, images, textContext, requestId, ocrText);
     }
 
     /**
@@ -1646,11 +1649,22 @@ class FloatingChatUI {
             }
         };
 
-        const sendSnippedImageToModel = () => {
+        const sendSnippedImageToModel = (fallbackOcrText = null) => {
+            const cleanFallbackOcr = typeof fallbackOcrText === 'string' && fallbackOcrText.trim()
+                ? fallbackOcrText.trim()
+                : null;
+            if (cleanFallbackOcr && this.chatHistory[userMessageIndex]?.role === 'user') {
+                this.chatHistory[userMessageIndex].metadata = {
+                    ...(this.chatHistory[userMessageIndex].metadata || {}),
+                    usedOCR: false,
+                    ocrText: cleanFallbackOcr
+                };
+            }
             chrome.runtime.sendMessage({
                 action: "ASK_AI",
                 model: this.currentModel,
                 base64Image: croppedBase64,
+                ocrText: this.currentModel === 'byok:auto' ? cleanFallbackOcr : null,
                 mode: this.currentMode,
                 requestId
             }, handleSnippedImageResponse);
@@ -1667,7 +1681,7 @@ class FloatingChatUI {
             }, handleSnippedImageResponse);
         };
 
-        const isAutoGuestModel = this.currentModel === 'groq:auto';
+        const isAutoGuestModel = this.currentModel === 'groq:auto' || this.currentModel === 'byok:auto';
 
         if (isAutoGuestModel) {
             chrome.runtime.sendMessage({
@@ -1679,7 +1693,7 @@ class FloatingChatUI {
                     sendSnippedTextToModel(ocrResult.text);
                 } else {
                     this._logAutoOcrFallback('snip-again', ocrResult);
-                    sendSnippedImageToModel();
+                    sendSnippedImageToModel(typeof ocrResult?.text === 'string' ? ocrResult.text.trim() : null);
                 }
             });
         } else if (isVisionModel(this.currentModel)) {
@@ -1708,7 +1722,7 @@ class FloatingChatUI {
                         updateLocalGuestCache(response.guestInfo);
                     }
                 } else {
-                    this.addMessage('assistant', "⚠️ Error: " + (response?.error || "Unknown error"), this.currentModel, true);
+                    this.addMessage('assistant', "âš ï¸ Error: " + (response?.error || "Unknown error"), this.currentModel, true);
                 }
             });
         } else {
@@ -1747,13 +1761,13 @@ class FloatingChatUI {
                                 updateLocalGuestCache(response.guestInfo);
                             }
                         } else {
-                            this.addMessage('assistant', "⚠️ Error: " + (response?.error || "Unknown error"), this.currentModel, true);
+                            this.addMessage('assistant', "âš ï¸ Error: " + (response?.error || "Unknown error"), this.currentModel, true);
                         }
                     });
                 } else {
                     this.removeTypingIndicator();
                     if (this._requestCancelled) return;
-                    this.addMessage('assistant', "⚠️ OCR failed - no text extracted from image", this.currentModel, true);
+                    this.addMessage('assistant', "âš ï¸ OCR failed - no text extracted from image", this.currentModel, true);
                 }
             });
         }
@@ -1803,7 +1817,7 @@ class FloatingChatUI {
             summary += '\n\n---\n[Additional context from conversation:]\n';
 
             if (snipAgainCount > 0) {
-                summary += `• User added ${snipAgainCount} more screenshot(s) to analyze\n`;
+                summary += `â€¢ User added ${snipAgainCount} more screenshot(s) to analyze\n`;
             }
 
             // Include text follow-ups (condensed)
@@ -1812,7 +1826,7 @@ class FloatingChatUI {
                 const truncated = text.length > 100
                     ? text.substring(0, 100) + '...'
                     : text;
-                summary += `• Follow-up ${i + 1}: "${truncated}"\n`;
+                summary += `â€¢ Follow-up ${i + 1}: "${truncated}"\n`;
             });
         }
 
@@ -1877,7 +1891,20 @@ class FloatingChatUI {
         const modeToUse = mode || this.currentMode || 'short';
 
         // Use displayText for API calls (compatible format) while preserving model attribution
-        const includeVisionImages = !this.isGuestMode && typeof isVisionModel === 'function' && isVisionModel(modelToUse);
+        const isByokAuto = modelToUse === 'byok:auto';
+        const hasNonOcrSnippedImage = Array.isArray(this.chatHistory) && this.chatHistory.some(
+            (msg) => msg?.role === 'user' && Boolean(msg.base64Image) && msg.metadata?.usedOCR !== true
+        );
+        const includeVisionImages = !this.isGuestMode && (
+            (isByokAuto && hasNonOcrSnippedImage) ||
+            (typeof isVisionModel === 'function' && isVisionModel(modelToUse))
+        );
+        const latestOcrEntry = isByokAuto && Array.isArray(this.chatHistory)
+            ? [...this.chatHistory].reverse().find(
+                (msg) => typeof msg?.metadata?.ocrText === 'string' && msg.metadata.ocrText.trim().length > 0
+            )
+            : null;
+        const availableOcrText = latestOcrEntry ? latestOcrEntry.metadata.ocrText.trim() : null;
         const formattedHistory = formatChatHistoryForApi(this.chatHistory, this._getModelDisplayName.bind(this), { includeVisionImages });
 
         // BYOK requests stream token-by-token over a dedicated port.
@@ -1892,7 +1919,8 @@ class FloatingChatUI {
                     history: formattedHistory,
                     mode: modeToUse,
                     parallelCount: parallelCount,
-                    requestId
+                    requestId,
+                    ...(availableOcrText ? { ocrText: availableOcrText } : {})
                 }
             });
             if (streamed === 'handled') {
@@ -1910,7 +1938,8 @@ class FloatingChatUI {
                 history: formattedHistory,
                 mode: modeToUse,
                 parallelCount: parallelCount,
-                requestId
+                requestId,
+                ...(availableOcrText ? { ocrText: availableOcrText } : {})
             });
 
             this.removeTypingIndicator();
@@ -1936,7 +1965,7 @@ class FloatingChatUI {
                     updateLocalGuestCache(response.guestInfo);
                 }
             } else {
-                this.addMessage('assistant', "⚠️ Error: " + (response?.error || "Unknown error"), modelToUse, true);
+                this.addMessage('assistant', "âš ï¸ Error: " + (response?.error || "Unknown error"), modelToUse, true);
             }
         } catch (e) {
             this.removeTypingIndicator();
@@ -1944,7 +1973,7 @@ class FloatingChatUI {
                 this._notifyRequestFinished();
                 return;
             }
-            this.addMessage('assistant', "⚠️ Network Error: " + e.message, modelToUse, true);
+            this.addMessage('assistant', "âš ï¸ Network Error: " + e.message, modelToUse, true);
         }
         this._notifyRequestFinished();
     }
@@ -2007,7 +2036,7 @@ class FloatingChatUI {
                     return;
                 }
                 this.removeTypingIndicator();
-                this.addMessage('assistant', "⚠️ Connection interrupted. Please try again.", selectedModel, true);
+                this.addMessage('assistant', "âš ï¸ Connection interrupted. Please try again.", selectedModel, true);
                 this._notifyRequestFinished();
                 resolve('handled');
             };
@@ -2050,7 +2079,7 @@ class FloatingChatUI {
                         updateLocalGuestCache(response.guestInfo);
                     }
                 } else {
-                    this.addMessage('assistant', "⚠️ Error: " + (response?.error || "Unknown error"), selectedModel, true);
+                    this.addMessage('assistant', "âš ï¸ Error: " + (response?.error || "Unknown error"), selectedModel, true);
                 }
                 this._notifyRequestFinished();
                 resolve('handled');
@@ -2129,7 +2158,7 @@ class FloatingChatUI {
                     settled = true;
                     cleanup();
                     this.removeTypingIndicator();
-                    this.addMessage('assistant', "⚠️ Error: " + (msg.error || "Unknown error"), selectedModel, true);
+                    this.addMessage('assistant', "âš ï¸ Error: " + (msg.error || "Unknown error"), selectedModel, true);
                     this._notifyRequestFinished();
                     resolve('handled');
                 }

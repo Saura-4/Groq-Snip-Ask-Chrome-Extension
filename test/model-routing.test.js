@@ -7,6 +7,7 @@ import {
 } from '../src/background/models/model-routing.js';
 
 test('provider routing keeps scoped models with their provider', () => {
+    assert.equal(getModelProvider('byok:auto'), 'auto');
     assert.equal(getModelProvider('openai:gpt-5-mini'), 'openai');
     assert.equal(getModelProvider('openrouter:openai/gpt-oss-20b:free'), 'openrouter');
     assert.equal(getModelProvider('ollama:llava'), 'ollama');

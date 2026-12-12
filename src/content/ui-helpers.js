@@ -293,6 +293,7 @@ function isVisionModel(modelName) {
     // multimodal (e.g. cerebras:llama-4-scout). Keep in sync with the textOnly
     // flag in src/background/models/provider-registry.js.
     if (lower.startsWith("cerebras:")) return false;
+    if (lower.startsWith("snipask:")) return true;
 
     return lower === "openrouter:openrouter/free" ||
         lower.includes("openrouter/free") ||
@@ -783,6 +784,133 @@ function showErrorToast(message, options = {}) {
             clearTimer();
             toast.remove();
         });
+    }
+}
+
+/**
+ * Show a compact floating dark/coral status toast (e.g. OCR copy progress/result).
+ * Replaces any existing status toast with the same ID cleanly.
+ */
+function showStatusToast(message, { variant = 'info', duration = 2500, id = 'snip-ask-status-toast' } = {}) {
+    if (typeof document === 'undefined' || !document.body) return null;
+
+    const existing = document.getElementById(id);
+    if (existing) {
+        if (existing._dismissTimer) {
+            clearTimeout(existing._dismissTimer);
+        }
+        existing.remove();
+    }
+
+    const toast = document.createElement('div');
+    toast.id = id;
+    toast.setAttribute('role', 'status');
+    toast.setAttribute('aria-live', 'polite');
+
+    const borderColor = variant === 'success'
+        ? 'rgba(255, 107, 74, 0.55)'
+        : variant === 'error'
+            ? 'rgba(255, 107, 74, 0.45)'
+            : 'rgba(255, 255, 255, 0.16)';
+    const textColor = variant === 'error' ? '#ffab91' : '#f4f4f5';
+
+    toast.style.cssText = `
+        position: fixed;
+        bottom: 24px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 2147483647;
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 14px;
+        border-radius: 999px;
+        background: rgba(16, 16, 16, 0.94);
+        border: 1px solid ${borderColor};
+        color: ${textColor};
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        font-size: 12.5px;
+        font-weight: 500;
+        line-height: 1.2;
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+        backdrop-filter: blur(8px);
+        pointer-events: auto;
+        white-space: nowrap;
+        max-width: calc(100vw - 32px);
+        overflow: hidden;
+        text-overflow: ellipsis;
+    `;
+
+    const dot = document.createElement('span');
+    dot.setAttribute('aria-hidden', 'true');
+    dot.style.cssText = `
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #ff6b4a;
+        flex-shrink: 0;
+    `;
+
+    const label = document.createElement('span');
+    label.textContent = String(message || '');
+    toast.append(dot, label);
+
+    document.body.appendChild(toast);
+
+    if (duration > 0) {
+        toast._dismissTimer = setTimeout(() => {
+            if (toast.parentNode) toast.remove();
+        }, duration);
+    }
+
+    return toast;
+}
+
+/**
+ * Copy text to clipboard reliably via navigator.clipboard with hidden textarea fallback.
+ * Never writes empty strings.
+ */
+async function copyTextToClipboard(text) {
+    if (typeof text !== 'string' || text.length === 0) {
+        return false;
+    }
+
+    if (typeof navigator !== 'undefined' && navigator?.clipboard?.writeText) {
+        try {
+            await navigator.clipboard.writeText(text);
+            return true;
+        } catch {
+            // Fall through to execCommand fallback on HTTP origins or unfocused frames.
+        }
+    }
+
+    if (typeof document === 'undefined' || !document.body) {
+        return false;
+    }
+
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.cssText = 'position: fixed; top: -9999px; left: -9999px; opacity: 0; pointer-events: none;';
+    document.body.appendChild(textarea);
+
+    const activeElement = document.activeElement;
+    try {
+        textarea.focus();
+        textarea.select();
+        textarea.setSelectionRange(0, text.length);
+        return document.execCommand('copy') === true;
+    } catch {
+        return false;
+    } finally {
+        textarea.remove();
+        if (activeElement && typeof activeElement.focus === 'function') {
+            try {
+                activeElement.focus({ preventScroll: true });
+            } catch {
+                // Ignore focus restore errors.
+            }
+        }
     }
 }
 

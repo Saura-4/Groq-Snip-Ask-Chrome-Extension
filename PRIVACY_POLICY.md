@@ -1,6 +1,6 @@
 # Privacy Policy for Snip & Ask
 
-**Last updated:** December 9, 2026
+**Last updated:** December 11, 2026
 
 ## What stays in your browser
 
@@ -17,6 +17,13 @@ Screenshots and selected text are processed only when you request an answer. The
 Guest Mode stores a random installation ID locally. For rate limiting, the Worker receives that ID and a hashed browser/device fingerprint. Cloudflare also supplies the request IP to the Worker; the Worker stores only a keyed cryptographic hash of that IP, never the raw IP address. The Worker retains request timestamps, selected model/mode, and token counts only for rate limiting and operational accounting. Daily counters are deleted at the daily reset and velocity records are deleted after one hour.
 
 Guest Mode does not use behavioral analytics or collect prompts, images, OCR text, API keys, browsing history, names, or email addresses for analytics.
+
+## Snip & Ask Managed Keys
+
+- **No account or login required:** Purchasing and using a prepaid Snip & Ask Managed Key requires no user account or sign-in inside the extension.
+- **Key storage and hashing:** Your Managed Key is stored locally in `chrome.storage.local` (trusted extension contexts only) and stored on the Cloudflare Worker D1 database solely as a SHA-256 hash (never plaintext) alongside remaining credit balance, request counts, and token counts for billing and rate limiting.
+- **No prompt or screenshot storage:** Prompts and screenshots sent with a Managed Key are forwarded to the selected AI provider and are never stored on our servers.
+- **Payment processing:** Checkout, payment processing, invoicing, and tax compliance are handled by Dodo Payments as Merchant of Record ([https://dodopayments.com/privacy-policy](https://dodopayments.com/privacy-policy)). Snip & Ask does not receive or store your payment card details.
 
 ## Voluntary error & issue reports
 

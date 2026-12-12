@@ -18,7 +18,7 @@ test('popup.html contains window opacity slider in General settings tab', () => 
     const generalTabContent = generalTabMatch[0];
     assert.match(generalTabContent, /id="windowOpacityInput"/, 'Slider input exists in general tab');
     assert.match(generalTabContent, /id="windowOpacityValue"/, 'Value badge exists in general tab');
-    assert.match(generalTabContent, /min="0"/, 'Slider minimum is 0');
+    assert.match(generalTabContent, /min="50"/, 'Slider minimum is 50');
     assert.match(generalTabContent, /max="100"/, 'Slider maximum is 100');
     assert.match(generalTabContent, /type="range"/, 'Input type is range');
 });
@@ -56,19 +56,19 @@ test('floating-chat-ui.js and window-manager.js implement windowOpacity correctl
     assert.match(windowMgrJs, /changes\.windowOpacity/, 'WindowManager reacts to windowOpacity storage changes');
 });
 
-test('opacity normalization logic bounds value between 0 and 1', () => {
+test('opacity normalization logic bounds value between 0.5 and 1', () => {
     function normalizeOpacity(val) {
         const num = val !== undefined && val !== null ? Number(val) : 100;
-        const bounded = Math.max(0, Math.min(100, isNaN(num) ? 100 : num));
+        const bounded = Math.max(50, Math.min(100, Number.isFinite(num) ? num : 100));
         return (bounded / 100).toString();
     }
 
     assert.equal(normalizeOpacity(100), '1');
-    assert.equal(normalizeOpacity(0), '0');
+    assert.equal(normalizeOpacity(0), '0.5');
     assert.equal(normalizeOpacity(50), '0.5');
     assert.equal(normalizeOpacity(75), '0.75');
     assert.equal(normalizeOpacity(150), '1');
-    assert.equal(normalizeOpacity(-10), '0');
+    assert.equal(normalizeOpacity(-10), '0.5');
     assert.equal(normalizeOpacity(undefined), '1');
     assert.equal(normalizeOpacity(null), '1');
     assert.equal(normalizeOpacity('invalid'), '1');

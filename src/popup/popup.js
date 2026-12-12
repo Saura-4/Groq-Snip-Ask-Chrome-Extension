@@ -3,6 +3,7 @@
 // --- IMPORTS ---
 import {
   ALL_MODELS,
+  BYOK_AUTO_MODEL,
   PROVIDER_LABELS,
   DEFAULT_PROVIDERS,
   getDefaultEnabledModels,
@@ -14,6 +15,7 @@ import {
   toggleCustomModel,
   getMergedModelsWithCustom
 } from '../background/models/models-config.js';
+import { summarizeByokAutoBanner } from '../background/models/byok-auto.js';
 import { OPENAI_COMPATIBLE_PROVIDERS } from '../background/models/provider-registry.js';
 import { CONTENT_SCRIPT_FILES, isRestrictedPage } from '../background/core/content-script-files.js';
 import { cleanupDisabledProviderKeys, revokeOllamaHostPermissions } from '../background/core/key-cleanup.js';
@@ -58,6 +60,7 @@ const PROVIDER_STORAGE_KEYS = Object.values(API_KEY_CONFIG).map(config => config
 const DEFAULT_MODEL = 'groq:auto';
 const DEFAULT_MODE = 'default';
 const WEBSITE_URL = 'https://sauravchourasia.me';
+const MANAGED_KEYS_PRICING_URL = 'https://sauravchourasia.me/snip-and-ask/#pricing';
 
 // --- STATE ---
 let editingModeId = null;
@@ -235,6 +238,7 @@ async function loadSettings() {
 // a provider needs no extra popup.html markup.
 function renderRegistryProviderRows() {
   const list = document.getElementById('providerList');
+  const topList = document.getElementById('providerListTop');
   if (!list || list.dataset.registryRendered === 'true') return;
 
   for (const config of Object.values(OPENAI_COMPATIBLE_PROVIDERS)) {
@@ -313,7 +317,11 @@ function renderRegistryProviderRows() {
     toggle.append(checkbox, slider);
 
     item.append(info, toggle);
-    list.appendChild(item);
+    if (config.id === 'snipask' && topList) {
+      topList.appendChild(item);
+    } else {
+      list.appendChild(item);
+    }
   }
 
   list.dataset.registryRendered = 'true';
@@ -351,6 +359,50 @@ async function refreshModelsOnly() {
   );
 }
 
+function updateByokAutoBanner({
+  selectedModel,
+  isGuestModeActive: guestActive,
+  enabledProviders,
+  enabledModels,
+  hiddenModels,
+  customSavedModels,
+  storage
+}) {
+  const banner = document.getElementById('byokAutoBanner');
+  if (!banner) return;
+
+  if (guestActive || selectedModel !== BYOK_AUTO_MODEL) {
+    banner.classList.add('hidden');
+    banner.classList.remove('is-paid');
+    return;
+  }
+
+  const chainText = document.getElementById('byokAutoChainText');
+  const warningText = document.getElementById('byokAutoWarningText');
+  const summary = summarizeByokAutoBanner({
+    enabledProviders,
+    enabledModels,
+    hiddenModels,
+    customSavedModels,
+    storage
+  });
+
+  if (chainText) {
+    chainText.textContent = summary.providerLabels.length > 0
+      ? `Auto (BYOK): ${summary.providerLabels.join(' → ')}`
+      : 'Auto (BYOK): Enable a provider with a saved key';
+  }
+
+  banner.classList.toggle('is-paid', summary.hasPaidProviders);
+  if (warningText) {
+    warningText.textContent = summary.hasPaidProviders
+      ? 'May fall back to paid keys if earlier models fail.'
+      : "Prioritizes local and free-tier providers (check your key's billing tier).";
+  }
+
+  banner.classList.remove('hidden');
+}
+
 async function loadModels(enabledProviders, enabledModels, hiddenModels, selectedModel, credentialStorage = null) {
   const modelSelect = document.getElementById('modelSelect');
   const resolvedStorage = credentialStorage || await chrome.storage.local.get(PROVIDER_STORAGE_KEYS);
@@ -358,7 +410,7 @@ async function loadModels(enabledProviders, enabledModels, hiddenModels, selecte
   const customSavedModels = await getCustomSavedModels();
   const mergedModels = getMergedModelsWithCustom(ALL_MODELS, customSavedModels);
 
-  // Edge case: if leaving guest mode with Auto selected, fallback to Qwen 3.8 Vision
+  // Edge case: if leaving guest mode with Auto selected, pick concrete model instead of mixing Guest/BYOK
   if (!isGuestModeActive && selectedModel === 'groq:auto') {
     selectedModel = 'qwen/qwen3.8-27b';
     await chrome.storage.local.set({ selectedModel });
@@ -378,6 +430,16 @@ async function loadModels(enabledProviders, enabledModels, hiddenModels, selecte
   if (selection.didAutoSelect && selection.selectedModel) {
     await chrome.storage.local.set({ selectedModel: selection.selectedModel });
   }
+
+  updateByokAutoBanner({
+    selectedModel: selection.selectedModel,
+    isGuestModeActive,
+    enabledProviders,
+    enabledModels,
+    hiddenModels,
+    customSavedModels,
+    storage: resolvedStorage
+  });
 }
 
 async function loadModelsList(enabledProviders, enabledModels) {
@@ -501,13 +563,92 @@ function maskSavedKeyPlaceholder(basePlaceholder, rawKey) {
   return `${providerLabel} saved (${suffix})`;
 }
 
+async function refreshSnipAskBalanceBadge(badgeEl, rawKey) {
+  if (!badgeEl) return;
+  const trimmed = typeof rawKey === 'string' ? rawKey.trim() : '';
+  if (!trimmed) {
+    badgeEl.className = 'snipask-balance-badge hidden';
+    badgeEl.textContent = '';
+    return;
+  }
+
+  const seq = String((Number(badgeEl.dataset.fetchSeq || '0') || 0) + 1);
+  badgeEl.dataset.fetchSeq = seq;
+  const endpoint = OPENAI_COMPATIBLE_PROVIDERS.snipask?.balanceEndpoint ||
+    'https://snip-ask-guest.saurav04042004.workers.dev/v1/balance';
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'GET',
+      headers: {
+        'Authorization': `Bearer ${trimmed}`,
+        'X-Extension-Id': typeof chrome !== 'undefined' ? (chrome?.runtime?.id || '') : ''
+      }
+    });
+    if (badgeEl.dataset.fetchSeq !== seq) return;
+
+    if (response.status === 401) {
+      badgeEl.textContent = 'Invalid key';
+      badgeEl.className = 'snipask-balance-badge is-error';
+      return;
+    }
+
+    if (!response.ok) {
+      badgeEl.className = 'snipask-balance-badge hidden';
+      badgeEl.textContent = '';
+      return;
+    }
+
+    const data = await response.json();
+    if (badgeEl.dataset.fetchSeq !== seq) return;
+
+    if (data?.status !== 'active') {
+      badgeEl.textContent = 'Revoked';
+      badgeEl.className = 'snipask-balance-badge is-error';
+      return;
+    }
+
+    const balance = Number(data?.balance_usd);
+    if (!Number.isFinite(balance)) {
+      badgeEl.className = 'snipask-balance-badge hidden';
+      badgeEl.textContent = '';
+      return;
+    }
+
+    badgeEl.textContent = `$${balance.toFixed(2)} left`;
+    if (balance <= 0) {
+      badgeEl.className = 'snipask-balance-badge is-error';
+    } else if (balance < 0.5) {
+      badgeEl.className = 'snipask-balance-badge is-low';
+    } else {
+      badgeEl.className = 'snipask-balance-badge';
+    }
+  } catch {
+    if (badgeEl.dataset.fetchSeq === seq) {
+      badgeEl.className = 'snipask-balance-badge hidden';
+      badgeEl.textContent = '';
+    }
+  }
+}
+
+function updateManagedKeyCallout(hasSnipaskKey) {
+  const callout = document.getElementById('managedKeyCallout');
+  if (!callout) return;
+  callout.classList.toggle('hidden', Boolean(hasSnipaskKey));
+}
+
 function loadApiKeyInputs(enabledProviders, savedValues) {
   const container = document.getElementById('apiKeyInputs');
   container.innerHTML = '';
 
+  const hasSavedSnipaskKey = typeof savedValues.snipaskKey === 'string' && savedValues.snipaskKey.trim().length > 0;
+  updateManagedKeyCallout(hasSavedSnipaskKey);
+
   for (const [provider, config] of Object.entries(API_KEY_CONFIG)) {
     if (!enabledProviders[provider]) continue;
 
+    const registryConfig = OPENAI_COMPATIBLE_PROVIDERS[provider] || null;
+    const requiresRuntimePermission = Boolean(registryConfig?.hostPermission) || provider === 'ollama';
     const isSecret = config.type === 'password';
     const rawSavedValue = typeof savedValues[config.storageKey] === 'string'
       ? savedValues[config.storageKey].trim()
@@ -537,12 +678,29 @@ function loadApiKeyInputs(enabledProviders, savedValues) {
       input.value = rawSavedValue;
     }
 
+    const saveBtn = requiresRuntimePermission ? document.createElement('button') : null;
+    if (saveBtn) {
+      saveBtn.type = 'button';
+      saveBtn.className = 'save-key-btn';
+      saveBtn.textContent = 'Save';
+      saveBtn.title = `Save ${config.id}`;
+    }
+
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
     clearBtn.className = 'clear-key-btn';
     clearBtn.textContent = 'Clear';
     clearBtn.title = `Clear ${config.id}`;
     clearBtn.style.display = hasSavedValue ? '' : 'none';
+
+    const balanceBadge = provider === 'snipask' ? document.createElement('span') : null;
+    if (balanceBadge) {
+      balanceBadge.id = 'snipaskBalanceBadge';
+      balanceBadge.className = 'snipask-balance-badge hidden';
+      if (hasSavedValue) {
+        void refreshSnipAskBalanceBadge(balanceBadge, rawSavedValue);
+      }
+    }
 
     let debounceTimer = null;
     let lastSavedValue = isSecret ? '' : rawSavedValue;
@@ -560,10 +718,24 @@ function loadApiKeyInputs(enabledProviders, savedValues) {
       }
     };
 
-    const saveApiKeyUpdate = async () => {
+    const saveApiKeyUpdate = async ({ allowPermissionRequest = false } = {}) => {
       const value = input.value.trim();
 
       if (isSecret && !value) {
+        if (allowPermissionRequest && registryConfig?.hostPermission && hasSavedValue) {
+          const hadPermission = await ensureRegistryProviderHostPermission(registryConfig, { requestIfMissing: false });
+          if (!hadPermission) {
+            const granted = await ensureRegistryProviderHostPermission(registryConfig, { requestIfMissing: true });
+            if (!granted) {
+              await disableProviderForMissingPermission(provider);
+              await loadSettings();
+              showProviderPermissionMessage(registryConfig, 'apikey');
+              return;
+            }
+            clearProviderPermissionMessage('apikey');
+            showToast(`${registryConfig.label} host permission granted.`);
+          }
+        }
         // Leaving a masked input empty does not wipe an already-saved key;
         // users clear keys explicitly via the Clear button.
         return;
@@ -571,6 +743,21 @@ function loadApiKeyInputs(enabledProviders, savedValues) {
 
       if (!isSecret && value === lastSavedValue) {
         return;
+      }
+
+      if (registryConfig?.hostPermission) {
+        const hasPermission = await ensureRegistryProviderHostPermission(registryConfig, {
+          requestIfMissing: allowPermissionRequest
+        });
+        if (!hasPermission) {
+          if (allowPermissionRequest) {
+            await disableProviderForMissingPermission(provider);
+            await loadSettings();
+            showProviderPermissionMessage(registryConfig, 'apikey');
+          }
+          return;
+        }
+        clearProviderPermissionMessage('apikey');
       }
 
       if (provider === 'ollama') {
@@ -583,10 +770,18 @@ function loadApiKeyInputs(enabledProviders, savedValues) {
 
           const host = new URL(value);
           const originPattern = `${host.protocol}//${host.hostname}/*`;
-          const granted = await chrome.permissions.request({ origins: [originPattern] });
-          if (!granted) {
-            showToast('Snip & Ask needs access to that Ollama host before it can connect.', 'error');
-            return;
+          const hasPermission = chrome?.permissions?.contains
+            ? await chrome.permissions.contains({ origins: [originPattern] })
+            : true;
+          if (!hasPermission) {
+            if (!allowPermissionRequest) {
+              return;
+            }
+            const granted = await chrome.permissions.request({ origins: [originPattern] });
+            if (!granted) {
+              showToast('Snip & Ask needs access to that Ollama host before it can connect.', 'error');
+              return;
+            }
           }
         } else if (lastSavedValue) {
           await revokeOllamaHostPermissions(lastSavedValue);
@@ -607,9 +802,27 @@ function loadApiKeyInputs(enabledProviders, savedValues) {
         clearBtn.style.display = hasSavedValue ? '' : 'none';
       }
 
+      if (balanceBadge) {
+        void refreshSnipAskBalanceBadge(balanceBadge, value);
+      }
+      if (config.storageKey === 'snipaskKey') {
+        updateManagedKeyCallout(Boolean(value));
+      }
+
       await checkGuestStatus();
       await refreshModelsOnly();
+
+      if (allowPermissionRequest && value && registryConfig) {
+        showToast(`${registryConfig.label} API key saved.`);
+      }
     };
+
+    if (saveBtn) {
+      saveBtn.addEventListener('click', async () => {
+        clearTimeout(debounceTimer);
+        await saveApiKeyUpdate({ allowPermissionRequest: true });
+      });
+    }
 
     clearBtn.addEventListener('click', async () => {
       clearTimeout(debounceTimer);
@@ -622,6 +835,13 @@ function loadApiKeyInputs(enabledProviders, savedValues) {
         lastSavedValue = '';
       }
       syncSavedState('');
+      if (balanceBadge) {
+        balanceBadge.className = 'snipask-balance-badge hidden';
+        balanceBadge.textContent = '';
+      }
+      if (config.storageKey === 'snipaskKey') {
+        updateManagedKeyCallout(false);
+      }
       await checkGuestStatus();
       await refreshModelsOnly();
       showToast('API key removed.');
@@ -642,12 +862,73 @@ function loadApiKeyInputs(enabledProviders, savedValues) {
       void saveApiKeyUpdate();
     });
 
-    row.append(input, clearBtn);
+    const rowChildren = [input];
+    if (balanceBadge) rowChildren.push(balanceBadge);
+    if (saveBtn) rowChildren.push(saveBtn);
+    rowChildren.push(clearBtn);
+    row.append(...rowChildren);
     container.appendChild(row);
   }
 
   if (container.children.length === 0) {
     container.innerHTML = '<div style="font-size: 11px; color: #666;">No providers enabled</div>';
+  }
+}
+
+function showProviderPermissionMessage(config, target = 'providers') {
+  const message = `Host permission (${config.hostPermission}) is required to use ${config.label}.`;
+  const targetId = target === 'apikey' ? 'apiKeyPermissionMessage' : 'providerPermissionMessage';
+  const el = document.getElementById(targetId);
+  if (el) {
+    el.textContent = message;
+    el.classList.remove('hidden');
+  }
+}
+
+function clearProviderPermissionMessage(target = 'all') {
+  const ids = target === 'all'
+    ? ['providerPermissionMessage', 'apiKeyPermissionMessage']
+    : [target === 'apikey' ? 'apiKeyPermissionMessage' : 'providerPermissionMessage'];
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (el) {
+      el.textContent = '';
+      el.classList.add('hidden');
+    }
+  }
+}
+
+async function ensureRegistryProviderHostPermission(config, { requestIfMissing = false } = {}) {
+  if (!config?.hostPermission || !chrome?.permissions?.contains) {
+    return true;
+  }
+
+  try {
+    const origin = config.hostPermission;
+    const hasPermission = await chrome.permissions.contains({ origins: [origin] });
+    if (hasPermission) {
+      return true;
+    }
+    if (!requestIfMissing || !chrome?.permissions?.request) {
+      return false;
+    }
+    return await chrome.permissions.request({ origins: [origin] });
+  } catch {
+    return false;
+  }
+}
+
+async function disableProviderForMissingPermission(providerKey) {
+  const result = await chrome.storage.local.get(['enabledProviders']);
+  const enabledProviders = result.enabledProviders || { ...DEFAULT_PROVIDERS };
+  enabledProviders[providerKey] = false;
+  await chrome.storage.local.set({ enabledProviders });
+  await trackProviderHidden(providerKey, false);
+
+  const toggleId = OPENAI_COMPATIBLE_PROVIDERS[providerKey]?.toggleId;
+  const checkbox = toggleId ? document.getElementById(toggleId) : null;
+  if (checkbox) {
+    checkbox.checked = false;
   }
 }
 
@@ -770,6 +1051,21 @@ function setupEventListeners() {
   providerToggles.forEach(({ toggleId, providerKey }) => {
     const checkbox = document.getElementById(toggleId);
     checkbox?.addEventListener('change', async () => {
+      const registryConfig = OPENAI_COMPATIBLE_PROVIDERS[providerKey];
+      if (checkbox.checked && registryConfig?.hostPermission) {
+        const granted = await ensureRegistryProviderHostPermission(registryConfig, { requestIfMissing: true });
+        if (!granted) {
+          checkbox.checked = false;
+          await disableProviderForMissingPermission(providerKey);
+          await loadSettings();
+          showProviderPermissionMessage(registryConfig, 'providers');
+          return;
+        }
+        clearProviderPermissionMessage();
+      } else {
+        clearProviderPermissionMessage();
+      }
+
       const result = await chrome.storage.local.get(['enabledProviders']);
       const enabledProviders = result.enabledProviders || DEFAULT_PROVIDERS;
       enabledProviders[providerKey] = checkbox.checked;
@@ -811,6 +1107,13 @@ function setupEventListeners() {
     }
 
     await chrome.storage.local.set({ selectedModel: model });
+    await refreshModelsOnly();
+  });
+
+  document.getElementById('byokAutoManageBtn')?.addEventListener('click', () => {
+    document.getElementById('settingsPanel')?.classList.add('open');
+    document.body.classList.add('settings-open');
+    document.querySelector('.tab-btn[data-tab="providers"]')?.click();
   });
 
   // Mode selection
@@ -853,6 +1156,18 @@ function setupEventListeners() {
 
   // Snip button
   document.getElementById('snipBtn').addEventListener('click', startSnip);
+
+  // Copy Text (Local OCR-only snip) button
+  document.getElementById('copyTextBtn')?.addEventListener('click', startOcrCopySnip);
+
+  // Decoupled API Keys drawer toggle
+  const apiKeysToggleBtn = document.getElementById('apiKeysToggleBtn');
+  const apiKeysDrawer = document.getElementById('apiKeysDrawer');
+  apiKeysToggleBtn?.addEventListener('click', () => {
+    const isOpen = apiKeysToggleBtn.classList.toggle('is-open');
+    apiKeysToggleBtn.setAttribute('aria-expanded', String(isOpen));
+    apiKeysDrawer?.classList.toggle('hidden', !isOpen);
+  });
 
   // PDF settings link
   document.getElementById('openExtSettings')?.addEventListener('click', (e) => {
@@ -934,13 +1249,24 @@ function setupEventListeners() {
     });
   });
 
+  // Managed Key ($5) button (Main popup) & API Keys callout link
+  document.getElementById('managedKeyBtn')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    chrome.tabs.create({ url: MANAGED_KEYS_PRICING_URL });
+  });
+
+  document.getElementById('managedKeyCalloutLink')?.addEventListener('click', (e) => {
+    e.preventDefault();
+    chrome.tabs.create({ url: MANAGED_KEYS_PRICING_URL });
+  });
+
   // Support Button (Footer)
   document.getElementById('supportBtn')?.addEventListener('click', (e) => {
     e.preventDefault();
     openSettingsPanel('general');
     // Scroll to support section
     setTimeout(() => {
-      const supportSection = document.querySelector('.settings-section:last-child');
+      const supportSection = document.getElementById('supportSection') || document.querySelector('.settings-section:last-child');
       if (supportSection) supportSection.scrollIntoView({ behavior: 'smooth' });
     }, 100);
   });
@@ -987,14 +1313,20 @@ function setupEventListeners() {
   const windowOpacityInput = document.getElementById('windowOpacityInput');
   const windowOpacityValue = document.getElementById('windowOpacityValue');
   if (windowOpacityInput && windowOpacityValue) {
+    const clampOpacity = (raw) => {
+      const num = Number(raw);
+      return Math.max(50, Math.min(100, Number.isFinite(num) ? Math.round(num) : 100));
+    };
+
     chrome.storage.local.get(['windowOpacity'], (res) => {
-      const val = res.windowOpacity !== undefined ? Number(res.windowOpacity) : 100;
+      const val = res.windowOpacity !== undefined ? clampOpacity(res.windowOpacity) : 100;
       windowOpacityInput.value = val;
       windowOpacityValue.textContent = `${val}%`;
     });
 
     windowOpacityInput.addEventListener('input', () => {
-      const val = Math.max(0, Math.min(100, parseInt(windowOpacityInput.value, 10) || 0));
+      const parsed = parseInt(windowOpacityInput.value, 10);
+      const val = Number.isFinite(parsed) ? clampOpacity(parsed) : 100;
       windowOpacityValue.textContent = `${val}%`;
       chrome.storage.local.set({ windowOpacity: val });
     });
@@ -1146,6 +1478,37 @@ async function deleteMode(modeId) {
 }
 
 // --- SNIP FUNCTIONALITY ---
+async function launchSnipOnActiveTab({ model = null, mode = null }) {
+  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tabs.length === 0) return;
+
+  const tab = tabs[0];
+  if (isRestrictedPage(tab.url)) {
+    showToast('Cannot run on this restricted page.', 'error');
+    return;
+  }
+
+  try {
+    await chrome.tabs.sendMessage(tab.id, { action: "START_SNIP", model, mode });
+    window.close();
+  } catch (err) {
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: tab.id },
+        files: CONTENT_SCRIPT_FILES
+      });
+      await chrome.tabs.sendMessage(tab.id, { action: "START_SNIP", model, mode });
+      window.close();
+    } catch (injectErr) {
+      showToast('Could not start snip. Please refresh the page!', 'error');
+    }
+  }
+}
+
+async function startOcrCopySnip() {
+  await launchSnipOnActiveTab({ model: null, mode: 'ocr-copy' });
+}
+
 async function startSnip() {
   const result = await chrome.storage.local.get(['enabledProviders', 'selectedModel', 'selectedMode', ...PROVIDER_STORAGE_KEYS]);
   const modelSelect = document.getElementById('modelSelect');
@@ -1184,30 +1547,7 @@ async function startSnip() {
     }
   }
 
-  const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
-  if (tabs.length === 0) return;
-
-  const tab = tabs[0];
-  if (isRestrictedPage(tab.url)) {
-    showToast('Cannot run on this restricted page.', 'error');
-    return;
-  }
-
-  try {
-    await chrome.tabs.sendMessage(tab.id, { action: "START_SNIP", model, mode });
-    window.close();
-  } catch (err) {
-    try {
-      await chrome.scripting.executeScript({
-        target: { tabId: tab.id },
-        files: CONTENT_SCRIPT_FILES
-      });
-      await chrome.tabs.sendMessage(tab.id, { action: "START_SNIP", model, mode });
-      window.close();
-    } catch (injectErr) {
-      showToast('Could not start snip. Please refresh the page!', 'error');
-    }
-  }
+  await launchSnipOnActiveTab({ model, mode });
 }
 
 // --- DYNAMIC PANEL RESIZE ---

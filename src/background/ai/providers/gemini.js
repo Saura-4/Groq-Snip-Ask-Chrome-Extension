@@ -1,6 +1,6 @@
 import { normalizeProviderScopedModelName } from '../../models/model-routing.js';
 import { AbstractAIService } from '../base-service.js';
-import { normalizeProviderErrorMessage } from '../errors.js';
+import { createProviderHttpError } from '../errors.js';
 import { getBudgetedMessages, getMaxTokensForMode } from '../token-budget.js';
 import { CLOUD_TIMEOUT_MS, fetchWithTimeout } from '../transport.js';
 import { streamGeminiContent } from '../streaming.js';
@@ -110,7 +110,7 @@ class GeminiService extends AbstractAIService {
         }, CLOUD_TIMEOUT_MS, signal);
 
         const data = await response.json();
-        if (!response.ok) throw new Error(normalizeProviderErrorMessage(response, data, 'Google Gemini'));
+        if (!response.ok) throw createProviderHttpError(response, data, 'Google Gemini');
 
         const text = data.candidates?.[0]?.content?.parts?.[0]?.text || "No answer returned.";
         const usage = data.usageMetadata || {};

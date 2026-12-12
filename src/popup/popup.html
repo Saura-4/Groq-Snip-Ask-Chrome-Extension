@@ -35,13 +35,19 @@
 
     <!-- Primary Action -->
     <button id="snipBtn" class="primary-btn">
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-        stroke-linecap="round" stroke-linejoin="round">
-        <circle cx="6" cy="6" r="3" />
-        <circle cx="6" cy="18" r="3" />
-        <path d="M20 4 8.12 15.88" />
-        <path d="M14.47 14.48 20 20" />
-        <path d="M8.12 8.12 12 12" />
+      <svg width="18" height="18" viewBox="0 0 128 128" aria-hidden="true">
+        <defs>
+          <mask id="popupSnipPivotCutout">
+            <rect width="128" height="128" fill="#ffffff" />
+            <circle cx="64" cy="80" r="3.6" fill="#000000" />
+          </mask>
+        </defs>
+        <g fill="currentColor" stroke="none" mask="url(#popupSnipPivotCutout)">
+          <path d="M 28,20 C 29,34 36,48 56,82 L 66,73 L 28,20 Z" />
+          <path fill-rule="evenodd" d="M 62,84 L 72,77 C 77,85 80,91 86,93 A 17.5,17.5 0 1,1 78.5,109 C 78.5,102 74,94 62,84 Z M 95,99 A 10,10 0 1,0 95,119 A 10,10 0 1,0 95,99 Z" />
+          <path fill-rule="evenodd" d="M 66,84 L 56,77 C 51,85 48,91 42,93 A 17.5,17.5 0 1,0 49.5,109 C 49.5,102 54,94 66,84 Z M 33,99 A 10,10 0 1,0 33,119 A 10,10 0 1,0 33,99 Z" />
+          <path d="M 105,1 L 64,50 L 77,50 L 56,77 L 66,84 L 101,38 L 87,38 Z" />
+        </g>
       </svg>
       <span>Snip Screen</span>
     </button>
@@ -77,6 +83,14 @@
       </div>
     </div>
 
+    <div id="byokAutoBanner" class="byok-auto-banner hidden" role="status" aria-live="polite">
+      <div class="byok-auto-chain" id="byokAutoChainText"></div>
+      <div class="byok-auto-warning-row" id="byokAutoWarningRow">
+        <span class="byok-auto-warning-text" id="byokAutoWarningText"></span>
+        <button type="button" id="byokAutoManageBtn" class="byok-auto-manage-btn">Manage providers in Settings →</button>
+      </div>
+    </div>
+
     <div id="customPromptContainer" class="card hidden">
       <label for="customPromptText">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -87,20 +101,38 @@
       <textarea id="customPromptText" rows="3" placeholder="Ex: You are a helpful assistant..."></textarea>
     </div>
 
-    <!-- API Keys (collapsed) -->
-    <details id="apiKeysSection" class="api-keys-section">
-      <summary>
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+    <!-- API Keys & Local OCR Copy Row -->
+    <div class="footer-actions-row primary-actions-row">
+      <button type="button" class="footer-action-btn api-keys-toggle-btn" id="apiKeysToggleBtn" aria-expanded="false"
+        aria-controls="apiKeysDrawer" title="Expand or collapse local API key inputs">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path
             d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4" />
         </svg>
         <span>API Keys</span>
-        <span class="summary-hint">Click to expand</span>
-        <svg class="chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-          stroke-width="2">
+        <svg class="chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M6 9l6 6 6-6" />
         </svg>
-      </summary>
+      </button>
+      <button type="button" class="footer-action-btn" id="copyTextBtn" title="Snip &amp; copy text locally — no AI call">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 7V5a2 2 0 0 1 2-2h2" />
+          <path d="M17 3h2a2 2 0 0 1 2 2v2" />
+          <path d="M21 17v2a2 2 0 0 1-2 2h-2" />
+          <path d="M7 21H5a2 2 0 0 1-2-2v-2" />
+          <path d="M7 8h10" />
+          <path d="M7 12h10" />
+          <path d="M7 16h6" />
+        </svg>
+        <span>Extract Text</span>
+      </button>
+    </div>
+
+    <!-- Decoupled Full-Width API Keys Drawer -->
+    <div id="apiKeysDrawer" class="api-keys-drawer hidden">
       <div class="api-keys-content">
         <div class="security-notice">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -108,8 +140,13 @@
           </svg>
           <span>Keys stay on this device in trusted extension storage only — hidden from web pages and never reloaded into the UI.</span>
         </div>
+        <div id="apiKeyPermissionMessage" class="permission-inline-message hidden" role="alert"></div>
         <div id="apiKeyInputs">
           <!-- Dynamically populated -->
+        </div>
+        <div id="managedKeyCallout" class="managed-key-callout">
+          <span class="managed-key-callout-text">Don't want to manage your own API keys?</span>
+          <a href="https://sauravchourasia.me/snip-and-ask/#pricing" id="managedKeyCalloutLink" class="managed-key-callout-link" target="_blank" rel="noopener noreferrer">Get a $5 one-time Snip & Ask Key →</a>
         </div>
         <div class="reset-keys">
           <a href="#" id="resetAllKeys">
@@ -120,22 +157,15 @@
           </a>
         </div>
       </div>
-    </details>
+    </div>
 
     <div class="footer-actions-row">
-      <button type="button" class="footer-action-btn" id="supportBtn" title="Buy me a coffee">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
-          <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
-          <line x1="6" x2="6" y1="2" y2="4" />
-          <line x1="10" x2="10" y1="2" y2="4" />
-          <line x1="14" x2="14" y1="2" y2="4" />
-        </svg>
-        <span>Buy me a coffee</span>
+      <button type="button" class="footer-action-btn" id="managedKeyBtn" title="Get a $5 one-time Snip & Ask Key">
+        <img src="../../assets/logos/snipask/snipask.svg" alt="" width="14" height="14" draggable="false" aria-hidden="true">
+        <span>Snip & Ask Key ($5)</span>
       </button>
       <button type="button" id="reportIssueBtn" class="footer-action-btn report-issue-btn" title="Report a bug or feedback">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
           <line x1="4" y1="22" x2="4" y2="15" />
@@ -170,6 +200,12 @@
     <div class="footer">
       <span id="versionDisplay" class="footer-version-text">v--</span>
       <div class="footer-icons">
+        <button type="button" id="supportBtn" class="icon-btn ghost-icon-btn" title="Support the Project" aria-label="Support the Project">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+          </svg>
+        </button>
         <a href="#" id="open-welcome" class="icon-btn ghost-icon-btn" title="Setup Guide" aria-label="Setup Guide">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
             <path
@@ -260,6 +296,8 @@
       <div class="tab-description">
         Enable/disable AI providers. Hidden providers' API keys are deleted after 7 days.
       </div>
+
+      <div id="providerListTop"></div>
 
       <div class="provider-item">
         <div class="provider-info">
@@ -369,6 +407,7 @@
         </label>
       </div>
 
+      <div id="providerPermissionMessage" class="permission-inline-message hidden" role="alert"></div>
       <!-- OpenAI-compatible providers, rendered from models/provider-registry.js -->
       <div id="providerList"></div>
     </div>
@@ -458,11 +497,11 @@
         <div class="settings-option opacity-option">
           <span>Chat window opacity:</span>
           <div class="opacity-slider-container">
-            <input type="range" id="windowOpacityInput" min="0" max="100" value="100" class="opacity-slider" aria-label="Chat window opacity">
+            <input type="range" id="windowOpacityInput" min="50" max="100" value="100" class="opacity-slider" aria-label="Chat window opacity">
             <span id="windowOpacityValue" class="opacity-value">100%</span>
           </div>
         </div>
-        <div class="settings-hint">Adjust transparency of the floating chat window (0-100%)</div>
+        <div class="settings-hint">Adjust transparency of the floating chat window (50–100%)</div>
       </div>
 
       <!-- Context Menu -->
@@ -514,7 +553,7 @@
       </div>
 
       <!-- Support Section -->
-      <div class="settings-section">
+      <div class="settings-section" id="supportSection">
         <div class="settings-section-title">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path

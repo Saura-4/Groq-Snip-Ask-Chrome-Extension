@@ -362,7 +362,7 @@ export function createRuntimeMessageListener() {
             const requestId = request.requestId || null;
             const controller = createTrackedAbortController(requestId);
 
-            handleAIRequest(content, type, request.model, sendResponse, request.ocrConfidence || null, request.mode, controller.signal, request.base64Image || null)
+            handleAIRequest(content, type, request.model, sendResponse, request.ocrConfidence || null, request.mode, controller.signal, request.base64Image || null, request.ocrText || null)
                 .finally(() => removeTrackedController(controller, requestId));
             return true;
         }
@@ -370,7 +370,7 @@ export function createRuntimeMessageListener() {
         if (request.action === "ASK_AI_MULTI_IMAGE") {
             const requestId = request.requestId || null;
             const controller = createTrackedAbortController(requestId);
-            handleMultiImageRequest(request.images, request.model, request.textContext, sendResponse, request.mode, controller.signal)
+            handleMultiImageRequest(request.images, request.model, request.textContext, sendResponse, request.mode, controller.signal, null, request.ocrText || null)
                 .finally(() => removeTrackedController(controller, requestId));
             return true;
         }
@@ -734,7 +734,7 @@ export function createRuntimePortListener() {
                         // Client disconnected.
                     }
                     finish();
-                }, request.mode || null, controller.signal, onDelta);
+                }, request.mode || null, controller.signal, onDelta, request.ocrText || null);
 
             handle.catch((error) => {
                 settled = true;

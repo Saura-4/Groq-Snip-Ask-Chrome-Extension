@@ -28,7 +28,10 @@ const WindowManager = {
     init() {
         getContentPrefs(['maxCompareWindows', 'windowOpacity']).then((res) => {
             if (res.maxCompareWindows) this.maxWindows = res.maxCompareWindows;
-            if (res.windowOpacity !== undefined) this.windowOpacity = Number(res.windowOpacity);
+            if (res.windowOpacity !== undefined) {
+                const raw = Number(res.windowOpacity);
+                this.windowOpacity = Math.max(50, Math.min(100, Number.isFinite(raw) ? raw : 100));
+            }
         });
 
         chrome.runtime.onMessage.addListener((request) => {
@@ -40,7 +43,8 @@ const WindowManager = {
             }
 
             if (changes.windowOpacity) {
-                const newOpacity = changes.windowOpacity.newValue !== undefined ? Number(changes.windowOpacity.newValue) : 100;
+                const raw = changes.windowOpacity.newValue !== undefined ? Number(changes.windowOpacity.newValue) : 100;
+                const newOpacity = Math.max(50, Math.min(100, Number.isFinite(raw) ? raw : 100));
                 this.windowOpacity = newOpacity;
                 this.windows.forEach((w) => {
                     if (typeof w.applyOpacity === 'function') {

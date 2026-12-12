@@ -1,0 +1,775 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker, {
+    MANAGED_KEY_INITIAL_CREDITS_MICROUSD,
+    MANAGED_MARKUP,
+    MANAGED_MODEL_PRICING,
+    calculateManagedCostMicroUsd,
+    sha256Hex,
+    verifyStandardWebhookSignature
+} from '../cloudflare-worker/worker.js';
+import { OpenAICompatibleService } from '../src/background/ai/providers/openai.js';
+import { getAIService } from '../src/background/ai-service.js';
+import { normalizeProviderErrorMessage, redactSecrets } from '../src/background/ai/errors.js';
+import { buildSafeErrorReport } from '../src/background/core/error-reporter.js';
+
+function createManagedDbMock() {
+    const keys = new Map();
+    const orderIds = new Map();
+    const velocityEvents = [];
+
+    return {
+        keys,
+        velocityEvents,
+        prepare(sql) {
+            return {
+                bind(...params) {
+                    return {
+                        async first() {
+                            if (sql.includes('SELECT') && sql.includes('FROM managed_keys') && sql.includes('WHERE key_hash = ?')) {
+                                return keys.get(params[0]) || null;
+                            }
+                            if (sql.includes('SELECT COUNT(*) as count FROM managed_velocity_events')) {
+                                const [keyHash, windowIso] = params;
+                                const count = velocityEvents.filter(
+                                    (ev) => ev.key_hash === keyHash && ev.requested_at > windowIso
+                                ).length;
+                                return { count };
+                            }
+                            if (sql.includes('UPDATE managed_keys') && sql.includes('RETURNING credits_microusd')) {
+                                const [cost, tokens, keyHash] = params;
+                                const row = keys.get(keyHash);
+                                if (!row) return null;
+                                row.credits_microusd = Math.max(0, row.credits_microusd - cost);
+                                row.total_requests += 1;
+                                row.total_tokens += tokens;
+                                row.last_used_at = new Date().toISOString();
+                                return { credits_microusd: row.credits_microusd };
+                            }
+                            return null;
+                        },
+                        async run() {
+                            if (sql.includes('INSERT INTO managed_keys')) {
+                                const [keyHash, keyPrefix, externalOrderId, credits] = params;
+                                if (externalOrderId && orderIds.has(externalOrderId)) {
+                                    return { meta: { changes: 0 } };
+                                }
+                                const record = {
+                                    key_hash: keyHash,
+                                    key_prefix: keyPrefix,
+                                    external_order_id: externalOrderId,
+                                    status: 'active',
+                                    credits_microusd: credits,
+                                    velocity_limit: 20,
+                                    total_requests: 0,
+                                    total_tokens: 0
+                                };
+                                keys.set(keyHash, record);
+                                if (externalOrderId) {
+                                    orderIds.set(externalOrderId, keyHash);
+                                }
+                                return { meta: { changes: 1 } };
+                            }
+                            if (sql.includes('UPDATE managed_keys SET status = \'revoked\'')) {
+                                let changes = 0;
+                                if (sql.includes('WHERE key_hash = ? OR external_order_id = ?')) {
+                                    const [keyHash, orderId] = params;
+                                    for (const row of keys.values()) {
+                                        if (row.key_hash === keyHash || row.external_order_id === orderId) {
+                                            row.status = 'revoked';
+                                            row.credits_microusd = 0;
+                                            changes += 1;
+                                        }
+                                    }
+                                } else if (sql.includes('WHERE key_hash = ?')) {
+                                    const row = keys.get(params[0]);
+                                    if (row) {
+                                        row.status = 'revoked';
+                                        row.credits_microusd = 0;
+                                        changes = 1;
+                                    }
+                                } else if (sql.includes('WHERE external_order_id = ?')) {
+                                    const orderId = params[0];
+                                    for (const row of keys.values()) {
+                                        if (row.external_order_id === orderId) {
+                                            row.status = 'revoked';
+                                            row.credits_microusd = 0;
+                                            changes += 1;
+                                        }
+                                    }
+                                }
+                                return { meta: { changes } };
+                            }
+                            if (sql.includes('INSERT INTO managed_velocity_events')) {
+                                const [keyHash, model, tokens, costMicroUsd] = params;
+                                velocityEvents.push({
+                                    key_hash: keyHash,
+                                    model,
+                                    tokens,
+                                    cost_microusd: costMicroUsd,
+                                    requested_at: new Date().toISOString()
+                                });
+                                return { meta: { changes: 1 } };
+                            }
+                            if (sql.includes('DELETE FROM managed_velocity_events WHERE requested_at < ?')) {
+                                const cutoff = params[0];
+                                let removed = 0;
+                                for (let i = velocityEvents.length - 1; i >= 0; i--) {
+                                    if (velocityEvents[i].requested_at < cutoff) {
+                                        velocityEvents.splice(i, 1);
+                                        removed += 1;
+                                    }
+                                }
+                                return { meta: { changes: removed } };
+                            }
+                            return { meta: { changes: 0 } };
+                        }
+                    };
+                },
+                async run() {
+                    return { meta: { changes: 0 } };
+                }
+            };
+        }
+    };
+}
+
+async function signStandardWebhook({ webhookId, timestampSeconds, rawBody, secret }) {
+    const rawSecret = secret.startsWith('whsec_') ? secret.slice('whsec_'.length) : secret;
+    const secretBytes = Uint8Array.from(atob(rawSecret), (c) => c.charCodeAt(0));
+    const key = await crypto.subtle.importKey(
+        'raw',
+        secretBytes,
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
+    );
+    const sigBuffer = await crypto.subtle.sign(
+        'HMAC',
+        key,
+        new TextEncoder().encode(`${webhookId}.${timestampSeconds}.${rawBody}`)
+    );
+    return `v1,${btoa(String.fromCharCode(...new Uint8Array(sigBuffer)))}`;
+}
+
+function createWebhookSecret() {
+    const bytes = new TextEncoder().encode('super-secret-dodo-webhook-key-32');
+    return `whsec_${btoa(String.fromCharCode(...bytes))}`;
+}
+
+test('verifyStandardWebhookSignature validates Standard Webhooks HMAC-SHA256 and enforces 300s skew', async () => {
+    const secret = createWebhookSecret();
+    const webhookId = 'msg_test_123';
+    const nowSeconds = 1_760_000_000;
+    const rawBody = JSON.stringify({ type: 'license_key.created', data: { key: 'snip_test_abc' } });
+
+    const validSig = await signStandardWebhook({
+        webhookId,
+        timestampSeconds: nowSeconds - 120,
+        rawBody,
+        secret
+    });
+
+    const okResult = await verifyStandardWebhookSignature({
+        rawBody,
+        headers: new Headers({
+            'webhook-id': webhookId,
+            'webhook-timestamp': String(nowSeconds - 120),
+            'webhook-signature': `v1,invalid_old_sig ${validSig}`
+        }),
+        secret,
+        nowSeconds
+    });
+    assert.equal(okResult.ok, true);
+
+    const badSig = await verifyStandardWebhookSignature({
+        rawBody,
+        headers: new Headers({
+            'webhook-id': webhookId,
+            'webhook-timestamp': String(nowSeconds),
+            'webhook-signature': 'v1,ZmFrZXNpZ25hdHVyZQ=='
+        }),
+        secret,
+        nowSeconds
+    });
+    assert.equal(badSig.ok, false);
+    assert.equal(badSig.code, 'INVALID_SIGNATURE');
+
+    const staleSig = await signStandardWebhook({
+        webhookId,
+        timestampSeconds: nowSeconds - 301,
+        rawBody,
+        secret
+    });
+    const skewResult = await verifyStandardWebhookSignature({
+        rawBody,
+        headers: new Headers({
+            'webhook-id': webhookId,
+            'webhook-timestamp': String(nowSeconds - 301),
+            'webhook-signature': staleSig
+        }),
+        secret,
+        nowSeconds
+    });
+    assert.equal(skewResult.ok, false);
+    assert.equal(skewResult.code, 'TIMESTAMP_OUT_OF_RANGE');
+});
+
+test('POST /billing/webhook bypasses extension origin check, verifies signature, enforces idempotency, and revokes keys', async () => {
+    const db = createManagedDbMock();
+    const secret = createWebhookSecret();
+    const env = {
+        DB: db,
+        ALLOWED_EXTENSION_IDS: 'test-ext-id',
+        DODO_WEBHOOK_SECRET: secret
+    };
+
+    const rawLicenseKey = 'dodo_live_key_9876543210';
+    const paymentId = 'pay_order_1001';
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    // 1. Invalid signature returns 401
+    const badRes = await worker.fetch(new Request('https://worker.example.com/billing/webhook', {
+        method: 'POST',
+        headers: {
+            'webhook-id': 'msg_bad',
+            'webhook-timestamp': String(nowSec),
+            'webhook-signature': 'v1,YmFk'
+        },
+        body: JSON.stringify({ type: 'license_key.created', data: { key: rawLicenseKey, payment_id: paymentId } })
+    }), env);
+    assert.equal(badRes.status, 401);
+
+    // 2. Valid license_key.created without Origin or X-Extension-Id inserts $5.00 hashed key
+    const createPayload = JSON.stringify({
+        type: 'license_key.created',
+        data: { key: rawLicenseKey, payment_id: paymentId }
+    });
+    const createSig = await signStandardWebhook({
+        webhookId: 'msg_1',
+        timestampSeconds: nowSec,
+        rawBody: createPayload,
+        secret
+    });
+    const createRes = await worker.fetch(new Request('https://worker.example.com/billing/webhook', {
+        method: 'POST',
+        headers: {
+            'webhook-id': 'msg_1',
+            'webhook-timestamp': String(nowSec),
+            'webhook-signature': createSig
+        },
+        body: createPayload
+    }), env);
+    assert.equal(createRes.status, 200);
+    assert.deepEqual(await createRes.json(), { received: true });
+
+    const expectedHash = await sha256Hex(rawLicenseKey);
+    const storedKey = db.keys.get(expectedHash);
+    assert.ok(storedKey, 'Key should be inserted by SHA-256 hash');
+    assert.equal(storedKey.key_prefix, rawLicenseKey.slice(0, 8));
+    assert.equal(storedKey.external_order_id, paymentId);
+    assert.equal(storedKey.credits_microusd, MANAGED_KEY_INITIAL_CREDITS_MICROUSD);
+    assert.equal(storedKey.status, 'active');
+    assert.equal(JSON.stringify(storedKey).includes(rawLicenseKey), false, 'Raw key must never be stored');
+
+    // Simulate some usage before duplicate webhook delivery
+    storedKey.credits_microusd = 4_250_000;
+
+    // 3. Duplicate entitlement_grant.delivered for same payment_id is idempotent (ON CONFLICT DO NOTHING)
+    const dupPayload = JSON.stringify({
+        type: 'entitlement_grant.delivered',
+        data: { license_key: rawLicenseKey, payment_id: paymentId }
+    });
+    const dupSig = await signStandardWebhook({
+        webhookId: 'msg_2',
+        timestampSeconds: nowSec,
+        rawBody: dupPayload,
+        secret
+    });
+    const dupRes = await worker.fetch(new Request('https://worker.example.com/billing/webhook', {
+        method: 'POST',
+        headers: {
+            'webhook-id': 'msg_2',
+            'webhook-timestamp': String(nowSec),
+            'webhook-signature': dupSig
+        },
+        body: dupPayload
+    }), env);
+    assert.equal(dupRes.status, 200);
+    assert.equal(db.keys.get(expectedHash).credits_microusd, 4_250_000, 'Idempotent insert must not reset balance');
+
+    // 4. refund.succeeded revokes key by payment_id and zeroes credits
+    const refundPayload = JSON.stringify({
+        type: 'refund.succeeded',
+        data: { payment_id: paymentId }
+    });
+    const refundSig = await signStandardWebhook({
+        webhookId: 'msg_3',
+        timestampSeconds: nowSec,
+        rawBody: refundPayload,
+        secret
+    });
+    const refundRes = await worker.fetch(new Request('https://worker.example.com/billing/webhook', {
+        method: 'POST',
+        headers: {
+            'webhook-id': 'msg_3',
+            'webhook-timestamp': String(nowSec),
+            'webhook-signature': refundSig
+        },
+        body: refundPayload
+    }), env);
+    assert.equal(refundRes.status, 200);
+    assert.equal(db.keys.get(expectedHash).status, 'revoked');
+    assert.equal(db.keys.get(expectedHash).credits_microusd, 0);
+});
+
+test('calculateManagedCostMicroUsd computes 3x markup micro-USD costs accurately', () => {
+    assert.equal(MANAGED_MARKUP, 3);
+    assert.deepEqual(MANAGED_MODEL_PRICING['gemini-3.5-flash-lite'], {
+        inputMicroUsdPerToken: 0.30,
+        outputMicroUsdPerToken: 2.50
+    });
+    assert.deepEqual(MANAGED_MODEL_PRICING['gemini-4-hydrogen'], {
+        inputMicroUsdPerToken: 1.50,
+        outputMicroUsdPerToken: 7.50
+    });
+
+    // (1000 * 0.30 + 200 * 2.50) * 3 = (300 + 500) * 3 = 2400 microUSD
+    assert.equal(calculateManagedCostMicroUsd('gemini-3.5-flash-lite', 1000, 200), 2400);
+    // (1000 * 1.50 + 200 * 7.50) * 3 = (1500 + 1500) * 3 = 9000 microUSD
+    assert.equal(calculateManagedCostMicroUsd('gemini-4-hydrogen', 1000, 200), 9000);
+    // Floor at 1 microUSD
+    assert.equal(calculateManagedCostMicroUsd('gemini-3.5-flash-lite', 0, 0), 1);
+});
+
+test('POST /v1/chat/completions and GET /v1/balance enforce auth, credits, rate limit, PAID_GEMINI_API_KEY, and expose balance header', async () => {
+    const db = createManagedDbMock();
+    const rawKey = 'snip_managed_secret_key_001';
+    const keyHash = await sha256Hex(rawKey);
+    db.keys.set(keyHash, {
+        key_hash: keyHash,
+        key_prefix: rawKey.slice(0, 8),
+        external_order_id: 'pay_99',
+        status: 'active',
+        credits_microusd: 5_000_000,
+        velocity_limit: 2,
+        total_requests: 0,
+        total_tokens: 0
+    });
+
+    const env = {
+        DB: db,
+        ALLOWED_EXTENSION_IDS: 'test-ext-id',
+        PAID_GEMINI_API_KEY: 'AIza_PAID_ONLY_KEY',
+        GEMINI_API_KEY: 'AIza_FREE_GUEST_KEY_MUST_NOT_BE_USED'
+    };
+
+    const prevFetch = globalThis.fetch;
+    const upstreamCalls = [];
+    try {
+        globalThis.fetch = async (url, init) => {
+            upstreamCalls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+            return new Response(JSON.stringify({
+                candidates: [{ content: { parts: [{ text: 'Managed Gemini reply' }] } }],
+                usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 200, totalTokenCount: 1200 }
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        };
+
+        // 1. CORS preflight exposes Authorization and X-SnipAsk-Balance-Usd
+        const preflight = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+            method: 'OPTIONS',
+            headers: { Origin: 'chrome-extension://test-ext-id' }
+        }), env);
+        assert.equal(preflight.status, 200);
+        assert.match(preflight.headers.get('Access-Control-Allow-Headers') || '', /Authorization/);
+        assert.equal(preflight.headers.get('Access-Control-Expose-Headers'), 'X-SnipAsk-Balance-Usd');
+
+        // 2. Reject invalid key with 401
+        const badKeyRes = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Origin': 'chrome-extension://test-ext-id',
+                'X-Extension-Id': 'test-ext-id',
+                'Authorization': 'Bearer wrong_key'
+            },
+            body: JSON.stringify({ model: 'gemini-3.5-flash-lite', messages: [{ role: 'user', content: 'Hi' }] })
+        }), env);
+        assert.equal(badKeyRes.status, 401);
+
+        // 3. Valid request routes via PAID_GEMINI_API_KEY and deducts cost
+        const okRes = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Origin': 'chrome-extension://test-ext-id',
+                'X-Extension-Id': 'test-ext-id',
+                'Authorization': `Bearer ${rawKey}`
+            },
+            body: JSON.stringify({
+                model: 'gemini-3.5-flash-lite',
+                messages: [{ role: 'user', content: 'Explain this' }],
+                max_tokens: 512,
+                temperature: 0.3
+            })
+        }), env);
+        assert.equal(okRes.status, 200);
+        const okJson = await okRes.json();
+        assert.equal(okJson.choices[0].message.content, 'Managed Gemini reply');
+        assert.equal(upstreamCalls.length, 1);
+        assert.equal(upstreamCalls[0].headers['x-goog-api-key'], 'AIza_PAID_ONLY_KEY');
+        assert.equal(okRes.headers.get('X-SnipAsk-Balance-Usd'), '4.9976');
+        assert.equal(db.keys.get(keyHash).credits_microusd, 5_000_000 - 2400);
+
+        // 4. Reject non-allowlisted model with 400
+        const badModelRes = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Origin': 'chrome-extension://test-ext-id',
+                'X-Extension-Id': 'test-ext-id',
+                'Authorization': `Bearer ${rawKey}`
+            },
+            body: JSON.stringify({ model: 'gemini-2.5-pro', messages: [{ role: 'user', content: 'Hi' }] })
+        }), env);
+        assert.equal(badModelRes.status, 400);
+
+        // 5. GET /v1/balance returns current balance and total_requests
+        const balRes = await worker.fetch(new Request('https://worker.example.com/v1/balance', {
+            method: 'GET',
+            headers: {
+                'Origin': 'chrome-extension://test-ext-id',
+                'X-Extension-Id': 'test-ext-id',
+                'Authorization': `Bearer ${rawKey}`
+            }
+        }), env);
+        assert.equal(balRes.status, 200);
+        assert.deepEqual(await balRes.json(), {
+            status: 'active',
+            balance_usd: 4.9976,
+            total_requests: 1
+        });
+
+        // 6. Velocity limit (limit=2): second succeeds, third returns 429
+        const secondRes = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Origin': 'chrome-extension://test-ext-id',
+                'X-Extension-Id': 'test-ext-id',
+                'Authorization': `Bearer ${rawKey}`
+            },
+            body: JSON.stringify({ model: 'gemini-4-hydrogen', messages: [{ role: 'user', content: 'Hi' }] })
+        }), env);
+        assert.equal(secondRes.status, 200);
+
+        const rateLimitedRes = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Origin': 'chrome-extension://test-ext-id',
+                'X-Extension-Id': 'test-ext-id',
+                'Authorization': `Bearer ${rawKey}`
+            },
+            body: JSON.stringify({ model: 'gemini-3.5-flash-lite', messages: [{ role: 'user', content: 'Hi' }] })
+        }), env);
+        assert.equal(rateLimitedRes.status, 429);
+
+        // 7. Scheduled cleanup removes managed_velocity_events older than 1 hour
+        db.velocityEvents.push({
+            key_hash: keyHash,
+            model: 'gemini-3.5-flash-lite',
+            tokens: 10,
+            cost_microusd: 10,
+            requested_at: new Date(Date.now() - 2 * 3600 * 1000).toISOString()
+        });
+        assert.equal(db.velocityEvents.length, 3);
+        await worker.scheduled({}, env, {});
+        assert.equal(db.velocityEvents.length, 2);
+
+        // 8. Exhausted credits returns 402
+        db.keys.get(keyHash).credits_microusd = 0;
+        const emptyRes = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Origin': 'chrome-extension://test-ext-id',
+                'X-Extension-Id': 'test-ext-id',
+                'Authorization': `Bearer ${rawKey}`
+            },
+            body: JSON.stringify({ model: 'gemini-3.5-flash-lite', messages: [{ role: 'user', content: 'Hi' }] })
+        }), env);
+        assert.equal(emptyRes.status, 402);
+    } finally {
+        globalThis.fetch = prevFetch;
+    }
+});
+
+test('OpenAICompatibleService respects supportsStreaming: false even when onDelta is supplied', async () => {
+    const prevFetch = globalThis.fetch;
+    const prevChrome = globalThis.chrome;
+    const fetchCalls = [];
+
+    try {
+        globalThis.chrome = { runtime: { id: 'ext-runtime-id-123' } };
+        globalThis.fetch = async (url, init) => {
+            fetchCalls.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+            return new Response(JSON.stringify({
+                model: 'gemini-3.5-flash-lite',
+                choices: [{ message: { role: 'assistant', content: 'Non-streamed managed reply' } }],
+                usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 }
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        };
+
+        const directService = new OpenAICompatibleService('snip_key_123', 'snipask:gemini-3.5-flash-lite', 'short', null, null, {
+            apiEndpoint: 'https://snip-ask-guest.saurav04042004.workers.dev/v1/chat/completions',
+            providerName: 'Snip & Ask (Managed)',
+            headers: { 'X-Extension-Id': 'ext-runtime-id-123' },
+            supportsStreaming: false
+        });
+        assert.equal(directService.supportsStreaming, false);
+
+        const deltas = [];
+        const res1 = await directService.chat([{ role: 'user', content: 'Hello' }], null, (d) => deltas.push(d));
+        assert.equal(res1.text, 'Non-streamed managed reply');
+        assert.equal(deltas.length, 0);
+        assert.equal(fetchCalls[0].body.stream, undefined);
+        assert.equal(fetchCalls[0].headers['X-Extension-Id'], 'ext-runtime-id-123');
+
+        // Also test factory wiring via getAIService
+        const factoryService = getAIService('snip_key_123', 'snipask:gemini-4-hydrogen', 'short');
+        assert.equal(factoryService.supportsStreaming, false);
+        assert.equal(factoryService.headers['X-Extension-Id'], 'ext-runtime-id-123');
+        const res2 = await factoryService.chat([{ role: 'user', content: 'Hello factory' }], null, (d) => deltas.push(d));
+        assert.equal(res2.text, 'Non-streamed managed reply');
+        assert.equal(fetchCalls[1].body.model, 'gemini-4-hydrogen');
+        assert.equal(fetchCalls[1].body.stream, undefined);
+    } finally {
+        globalThis.fetch = prevFetch;
+        globalThis.chrome = prevChrome;
+    }
+});
+
+test('Snip & Ask 401/402 error messages and snipaskKey secret redaction work properly', async () => {
+    const emptyMsg = normalizeProviderErrorMessage(
+        { status: 402, ok: false, headers: { get: () => null } },
+        { code: 'INSUFFICIENT_CREDITS', error: 'Insufficient credits' },
+        'Snip & Ask (Managed)'
+    );
+    assert.equal(
+        emptyMsg,
+        'Your Snip & Ask balance is empty. Buy a new $5 credit pack at sauravchourasia.me/snip-and-ask/#pricing'
+    );
+
+    const invalidMsg = normalizeProviderErrorMessage(
+        { status: 401, ok: false, headers: { get: () => null } },
+        { code: 'INVALID_KEY', error: 'Invalid or revoked key.' },
+        'Snip & Ask (Managed)'
+    );
+    assert.equal(
+        invalidMsg,
+        'Invalid or revoked key. If you just purchased, wait 5 seconds and try again.'
+    );
+
+    const secretKey = 'dodo_secret_license_123456';
+    assert.equal(
+        redactSecrets(`Failed with key ${secretKey}`, [secretKey]),
+        'Failed with key [REDACTED]'
+    );
+
+    const report = await buildSafeErrorReport(
+        { errorMessage: `Request failed for ${secretKey}`, model: 'snipask:gemini-3.5-flash-lite' },
+        { snipaskKey: secretKey, enabledProviders: { snipask: true } },
+        '2.0.2'
+    );
+    assert.equal(report.errorMessage.includes(secretKey), false);
+    assert.equal(report.errorMessage, 'Request failed for [REDACTED]');
+    assert.equal(report.authMode, 'byok');
+
+    const busyMsg = normalizeProviderErrorMessage(
+        { status: 503, ok: false, headers: { get: () => null } },
+        {
+            code: 'UPSTREAM_UNAVAILABLE',
+            error: 'This model is temporarily busy. Try again in a few seconds, or switch to Gemini 3.5 Flash-Lite.'
+        },
+        'Snip & Ask (Managed)'
+    );
+    assert.equal(
+        busyMsg,
+        'This model is temporarily busy. Try again in a few seconds, or switch to Gemini 3.5 Flash-Lite.'
+    );
+});
+
+test('Managed /v1/chat/completions never deducts credits on upstream 429/503/network/empty failures', async () => {
+    const db = createManagedDbMock();
+    const rawKey = 'snip_managed_no_deduct_key';
+    const keyHash = await sha256Hex(rawKey);
+    db.keys.set(keyHash, {
+        key_hash: keyHash,
+        key_prefix: rawKey.slice(0, 8),
+        external_order_id: 'pay_no_deduct',
+        status: 'active',
+        credits_microusd: 5_000_000,
+        velocity_limit: 20,
+        total_requests: 0,
+        total_tokens: 0
+    });
+
+    const env = {
+        DB: db,
+        ALLOWED_EXTENSION_IDS: 'test-ext-id',
+        PAID_GEMINI_API_KEY: 'AIza_PAID_ONLY_KEY'
+    };
+
+    const makeReq = () => new Request('https://worker.example.com/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Origin': 'chrome-extension://test-ext-id',
+            'X-Extension-Id': 'test-ext-id',
+            'Authorization': `Bearer ${rawKey}`
+        },
+        body: JSON.stringify({
+            model: 'gemini-4-hydrogen',
+            messages: [{ role: 'user', content: 'Hi' }]
+        })
+    });
+
+    const prevFetch = globalThis.fetch;
+    try {
+        // 1. Upstream 429
+        globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'RESOURCE_EXHAUSTED' } }), { status: 429 });
+        const res429 = await worker.fetch(makeReq(), env);
+        assert.equal(res429.status, 503);
+        const json429 = await res429.json();
+        assert.equal(json429.error, 'This model is temporarily busy. Try again in a few seconds, or switch to Gemini 3.5 Flash-Lite.');
+        assert.equal(db.keys.get(keyHash).credits_microusd, 5_000_000);
+        assert.equal(db.keys.get(keyHash).total_requests, 0);
+
+        // 2. Upstream 503
+        globalThis.fetch = async () => new Response(JSON.stringify({ error: { message: 'Service Unavailable' } }), { status: 503 });
+        const res503 = await worker.fetch(makeReq(), env);
+        assert.equal(res503.status, 503);
+        const json503 = await res503.json();
+        assert.equal(json503.error, 'This model is temporarily busy. Try again in a few seconds, or switch to Gemini 3.5 Flash-Lite.');
+        assert.equal(db.keys.get(keyHash).credits_microusd, 5_000_000);
+        assert.equal(db.keys.get(keyHash).total_requests, 0);
+
+        // 3. Upstream network error
+        globalThis.fetch = async () => { throw new Error('Network connection lost'); };
+        const resNet = await worker.fetch(makeReq(), env);
+        assert.equal(resNet.status, 503);
+        const jsonNet = await resNet.json();
+        assert.equal(jsonNet.error, 'This model is temporarily busy. Try again in a few seconds, or switch to Gemini 3.5 Flash-Lite.');
+        assert.equal(db.keys.get(keyHash).credits_microusd, 5_000_000);
+        assert.equal(db.keys.get(keyHash).total_requests, 0);
+
+        // 4. Upstream 200 with unusable empty content
+        globalThis.fetch = async () => new Response(JSON.stringify({
+            candidates: [{ content: { parts: [{ text: '' }] } }],
+            usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 0, totalTokenCount: 100 }
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        const resEmpty = await worker.fetch(makeReq(), env);
+        assert.equal(resEmpty.status, 502);
+        assert.equal(db.keys.get(keyHash).credits_microusd, 5_000_000);
+        assert.equal(db.keys.get(keyHash).total_requests, 0);
+        assert.equal(db.velocityEvents.length, 0);
+    } finally {
+        globalThis.fetch = prevFetch;
+    }
+});
+
+test('Guest HARD_CAP and NETWORK_DAILY_LIMIT messages promote BYOK and Managed Key without "free BYOK", while manifest stays 2.0.3', async () => {
+    const { readFileSync } = await import('node:fs');
+    const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
+    assert.equal(manifest.version, '2.0.3');
+
+    const createGuestDb = ({ userUsage = 0, ipUsage = 0 } = {}) => ({
+        prepare(sql) {
+            return {
+                bind() {
+                    return {
+                        async first() {
+                            if (sql.includes('FROM users u')) {
+                                return {
+                                    user_id: 1,
+                                    role_id: 'guest',
+                                    role_daily: 100,
+                                    role_velocity: 10
+                                };
+                            }
+                            if (sql.includes('FROM usage_stats')) {
+                                return { usage_count: userUsage };
+                            }
+                            if (sql.includes('FROM ip_usage_stats')) {
+                                return { usage_count: ipUsage };
+                            }
+                            return { count: 0, usage_count: 0 };
+                        },
+                        async run() {
+                            return { meta: { changes: 1 } };
+                        }
+                    };
+                }
+            };
+        }
+    });
+
+    const sendGuestReq = (db) => worker.fetch(new Request('https://worker.example.com/', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Origin': 'chrome-extension://test-ext-id',
+            'X-Extension-Id': 'test-ext-id',
+            'CF-Connecting-IP': '1.2.3.4'
+        },
+        body: JSON.stringify({
+            model: 'groq:auto',
+            max_tokens: 256,
+            messages: [{ role: 'user', content: 'Hi' }],
+            _meta: { clientUuid: 'u1', deviceFingerprint: 'fp1' }
+        })
+    }), {
+        DB: db,
+        ALLOWED_EXTENSION_IDS: 'test-ext-id',
+        RATE_LIMIT_HMAC_KEY: 'test-hmac-secret',
+        GROQ_API_KEY: 'gsk_test'
+    });
+
+    const hardCapRes = await sendGuestReq(createGuestDb({ userUsage: 100, ipUsage: 0 }));
+    assert.equal(hardCapRes.status, 429);
+    const hardCapData = await hardCapRes.json();
+    assert.equal(hardCapData.code, 'HARD_CAP');
+    assert.equal(
+        hardCapData.message,
+        'Daily Guest limit reached — shared free API quotas have tightened. Use Bring Your Own Key (BYOK) for higher limits, or skip setup with a $5 one-time Managed Key at sauravchourasia.me/snip-and-ask/#pricing.'
+    );
+    assert.doesNotMatch(hardCapData.message, /free BYOK/i);
+
+    const networkCapRes = await sendGuestReq(createGuestDb({ userUsage: 0, ipUsage: 500 }));
+    assert.equal(networkCapRes.status, 429);
+    const networkCapData = await networkCapRes.json();
+    assert.equal(networkCapData.code, 'NETWORK_DAILY_LIMIT');
+    assert.match(networkCapData.message, /Bring Your Own Key \(BYOK\)/);
+    assert.match(networkCapData.message, /\$5 one-time Managed Key at sauravchourasia\.me\/snip-and-ask\/#pricing/);
+    assert.doesNotMatch(networkCapData.message, /free BYOK/i);
+});
+
+test('Popup UI wires Snip & Ask Key ($5) button, footer Support icon, and conditional API Keys callout', async () => {
+    const { readFileSync } = await import('node:fs');
+    const popupHtml = readFileSync(new URL('../src/popup/popup.html', import.meta.url), 'utf8');
+    const popupJs = readFileSync(new URL('../src/popup/popup.js', import.meta.url), 'utf8');
+    const popupCss = readFileSync(new URL('../src/popup/popup.css', import.meta.url), 'utf8');
+
+    assert.match(popupHtml, /id="managedKeyBtn"[\s\S]*title="Get a \$5 one-time Snip & Ask Key"[\s\S]*Snip & Ask Key \(\$5\)/);
+    assert.equal(popupHtml.includes('Buy me a coffee'), false);
+    assert.match(popupHtml, /class="footer"[\s\S]*id="supportBtn"/);
+    assert.match(popupHtml, /id="supportSection"[\s\S]*Support the Project[\s\S]*GitHub Sponsor[\s\S]*PayPal[\s\S]*UPI ID/);
+    assert.match(popupHtml, /id="managedKeyCallout"[\s\S]*Don't want to manage your own API keys\?[\s\S]*https:\/\/sauravchourasia\.me\/snip-and-ask\/#pricing[\s\S]*Get a \$5 one-time Snip & Ask Key →/);
+    assert.doesNotMatch(popupHtml, /free BYOK/i);
+    assert.doesNotMatch(popupJs, /free BYOK/i);
+    assert.match(popupCss, /\.managed-key-callout/);
+    assert.match(popupJs, /MANAGED_KEYS_PRICING_URL = 'https:\/\/sauravchourasia\.me\/snip-and-ask\/#pricing'/);
+    assert.match(popupJs, /updateManagedKeyCallout/);
+    assert.match(popupJs, /savedValues\.snipaskKey/);
+});

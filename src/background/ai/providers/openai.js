@@ -1,6 +1,6 @@
 import { normalizeProviderScopedModelName } from '../../models/model-routing.js';
 import { AbstractAIService } from '../base-service.js';
-import { normalizeProviderErrorMessage } from '../errors.js';
+import { createProviderHttpError } from '../errors.js';
 import {
     buildOpenAICompatibleRequestBody,
     buildOpenAIResponsesRequestBody,
@@ -24,6 +24,7 @@ class OpenAICompatibleService extends AbstractAIService {
         // Providers that cannot take image input (or models that can't) must get
         // a text-only payload; otherwise the request fails on the provider side.
         this.supportsVision = options.supportsVision !== false;
+        this.supportsStreaming = options.supportsStreaming !== false;
     }
 
     _stripImageParts(messages) {
@@ -53,7 +54,7 @@ class OpenAICompatibleService extends AbstractAIService {
             ...this.headers
         };
 
-        if (typeof onDelta === 'function') {
+        if (typeof onDelta === 'function' && this.supportsStreaming) {
             const result = await streamChatCompletions({
                 url: this.apiEndpoint,
                 headers,
@@ -77,7 +78,7 @@ class OpenAICompatibleService extends AbstractAIService {
         }, this.timeoutMs, signal);
 
         const data = await response.json();
-        if (!response.ok) throw new Error(normalizeProviderErrorMessage(response, data, this.providerName));
+        if (!response.ok) throw createProviderHttpError(response, data, this.providerName);
 
         const text = data.choices?.[0]?.message?.content || "No answer.";
         const usage = data.usage || {};
@@ -152,7 +153,7 @@ class OpenAIService extends OpenAICompatibleService {
             "Content-Type": "application/json"
         };
 
-        if (typeof onDelta === 'function') {
+        if (typeof onDelta === 'function' && this.supportsStreaming) {
             return streamOpenAIResponses({
                 url: this.apiEndpoint,
                 headers,
@@ -171,7 +172,7 @@ class OpenAIService extends OpenAICompatibleService {
         }, this.timeoutMs, signal);
 
         const data = await response.json();
-        if (!response.ok) throw new Error(normalizeProviderErrorMessage(response, data, this.providerName));
+        if (!response.ok) throw createProviderHttpError(response, data, this.providerName);
 
         const text = extractOpenAIResponsesText(data);
         if (!text) {

@@ -97,7 +97,7 @@ async function spawnCompareWindowFor(ui) {
         const apiHistory = buildApiHistoryFromChat(newUI.chatHistory, newUI.chatHistory.length - 1);
         const fullTextContext = apiHistory.map(m => `${m.role}: ${m.content}`).join('\n');
 
-        const isAutoGuestModel = newUI.currentModel === 'groq:auto';
+        const isAutoGuestModel = newUI.currentModel === 'groq:auto' || newUI.currentModel === 'byok:auto';
 
         if (!isAutoGuestModel && isVisionModel(newUI.currentModel) && imagesToSend.length > 0) {
             // Vision model with images: Always use MULTI_IMAGE which supports textContext
@@ -113,10 +113,12 @@ async function spawnCompareWindowFor(ui) {
         } else if (!isVisionModel(newUI.currentModel) && imagesToSend.length > 0) {
             // Non-vision model with images: Extract text via OCR first
             let ocrTextParts = [];
+            let bestEffortAutoOcrText = '';
 
             if (isAutoGuestModel) {
                 const autoOcr = await collectReliableAutoOcrText(newUI, imagesToSend, 'compare');
                 ocrTextParts = autoOcr.reliable ? autoOcr.textParts : [];
+                bestEffortAutoOcrText = autoOcr.fallbackText || '';
             } else {
                 for (const img of imagesToSend) {
                     const ocrResult = await chrome.runtime.sendMessage({
@@ -147,7 +149,7 @@ async function spawnCompareWindowFor(ui) {
                 });
                 responseMetadataOverrides.usedOCR = isAutoGuestModel;
             } else if (isAutoGuestModel) {
-                response = await sendAutoVisionFallback(newUI, imagesToSend, fullTextContext, requestId);
+                response = await sendAutoVisionFallback(newUI, imagesToSend, fullTextContext, requestId, bestEffortAutoOcrText);
             } else {
                 // OCR failed, just use text history
                 response = await chrome.runtime.sendMessage({
@@ -202,8 +204,11 @@ async function spawnCompareWindowFor(ui) {
  */
 function getNextAvailableChatModel(ui) {
     const usedModels = WindowManager.windows.map(w => w.currentModel);
-    for (const m of ui.availableModels) {
+    const nonAutoAvailable = ui.availableModels.filter(m => m.value !== 'byok:auto' && m.value !== 'groq:auto');
+    for (const m of nonAutoAvailable) {
         if (!usedModels.includes(m.value)) return m.value;
     }
-    return ui.availableModels.find(m => m.value !== ui.currentModel)?.value || null;
+    return nonAutoAvailable.find(m => m.value !== ui.currentModel)?.value
+        || ui.availableModels.find(m => m.value !== ui.currentModel)?.value
+        || null;
 }

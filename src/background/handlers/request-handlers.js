@@ -1,8 +1,9 @@
 import { getAIService } from '../ai-service.js';
 import { optimizeMessageHistory } from '../ai/token-budget.js';
 import { isGuestMode, isGuestConfigured, makeGuestRequest, GUEST_DEFAULT_MODEL } from '../guest-config.js';
-import { getChatWindowModels, checkGuestModeStatus } from '../models/models-config.js';
-import { isAutoGuestModel, isGoogleModel, isGroqModel, isOllamaModel, isOpenAIModel, isOpenRouterModel } from '../models/model-routing.js';
+import { getChatWindowModels, checkGuestModeStatus, getCustomSavedModels, PROVIDER_LABELS, DEFAULT_PROVIDERS } from '../models/models-config.js';
+import { isAutoGuestModel, isByokAutoModel, isGoogleModel, isGroqModel, isOllamaModel, isOpenAIModel, isOpenRouterModel } from '../models/model-routing.js';
+import { OLLAMA_AUTO_TIMEOUT_MS, buildByokAutoPlan, executeByokAutoChain } from '../models/byok-auto.js';
 import { getProviderConfigForModel, getProviderStorageKeys } from '../models/provider-registry.js';
 import { buildGuestRequestPayload, buildGuestSystemPrompt } from '../guest/request.js';
 import { parseGuestResponse } from '../guest/response.js';
@@ -135,6 +136,85 @@ export async function handleCustomModelValidation(request, sendResponse, signal)
     }
 }
 
+const AUTO_PREF_STORAGE_KEYS = [
+    'enabledProviders', 'enabledModels', 'hiddenModels'
+];
+
+function formatResolvedAutoModelLabel(candidate, resultModel = null) {
+    const providerLabel = PROVIDER_LABELS[candidate.provider] || candidate.provider;
+    const modelLabel = candidate.name || resultModel || candidate.value;
+    return `${providerLabel} · ${modelLabel}`;
+}
+
+async function runByokAutoRequest({
+    storage,
+    mode,
+    track,
+    ocrText = null,
+    signal = null,
+    onDelta = null,
+    executeCandidate
+}) {
+    const customSavedModels = await getCustomSavedModels();
+    const plan = buildByokAutoPlan({
+        enabledProviders: { ...DEFAULT_PROVIDERS, ...(storage?.enabledProviders || {}) },
+        enabledModels: storage?.enabledModels || {},
+        hiddenModels: storage?.hiddenModels || {},
+        customSavedModels,
+        storage,
+        track,
+        ocrText
+    });
+
+    if (plan.error) {
+        throw new Error(plan.error);
+    }
+
+    const notePrefix = plan.degradedNotice ? `*${plan.degradedNotice}*\n\n` : '';
+    let sentPrefixDelta = false;
+    const forwardDelta = typeof onDelta === 'function'
+        ? (chunk) => {
+            if (notePrefix && !sentPrefixDelta) {
+                sentPrefixDelta = true;
+                onDelta(notePrefix);
+            }
+            onDelta(chunk);
+        }
+        : null;
+
+    const { result, candidate, attempts } = await executeByokAutoChain({
+        candidates: plan.candidates,
+        storage,
+        signal,
+        onDelta: forwardDelta,
+        askCandidate: async (candidate, guardedOnDelta) => {
+            const activeKeyOrHost = getProviderCredential(candidate.value, storage);
+            if (!activeKeyOrHost) {
+                throw missingCredentialError(candidate.value);
+            }
+            const serviceOptions = candidate.provider === 'ollama' ? { timeoutMs: OLLAMA_AUTO_TIMEOUT_MS } : {};
+            const aiService = getAIService(
+                activeKeyOrHost,
+                candidate.value,
+                mode,
+                storage.customPrompt,
+                storage.customModes,
+                serviceOptions
+            );
+            return executeCandidate(aiService, candidate, guardedOnDelta, plan);
+        }
+    });
+
+    return {
+        result,
+        candidate,
+        plan,
+        attempts,
+        notePrefix,
+        responseModel: formatResolvedAutoModelLabel(candidate, result?.model)
+    };
+}
+
 function hasImageContent(messages) {
     return Array.isArray(messages) && messages.some(
         (msg) => Array.isArray(msg?.content) && msg.content.some((part) => part?.type === 'image_url')
@@ -146,12 +226,50 @@ export async function handleContinueChat(request, sendResponse, signal, onDelta 
     try {
         storage = await getStorage([
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
-            'customModes', ...PROVIDER_STORAGE_KEYS
+            'customModes', ...AUTO_PREF_STORAGE_KEYS, ...PROVIDER_STORAGE_KEYS
         ]);
 
         const modelName = request.model || storage.selectedModel;
         const isGroq = isGroqModel(modelName);
         const history = Array.isArray(request.history) ? request.history : [];
+        const inGuestMode = await isGuestMode(storage);
+
+        if (isByokAutoModel(modelName)) {
+            if (inGuestMode) {
+                throw new Error('BYOK Auto mode requires at least one enabled provider with a saved API key or Ollama host.');
+            }
+            const mode = request.mode || storage.selectedMode || storage.interactionMode || 'short';
+            const track = hasImageContent(history) ? 'vision' : 'text';
+            const autoOutcome = await runByokAutoRequest({
+                storage,
+                mode,
+                track,
+                ocrText: request.ocrText || null,
+                signal,
+                onDelta,
+                executeCandidate: (aiService, candidate, guardedOnDelta, plan) => {
+                    const effectiveHistory = (plan.track === 'text-degraded' && request.ocrText)
+                        ? [{ role: 'user', content: `[Image content extracted via OCR]:\n${request.ocrText}` }, ...history.slice(1)]
+                        : history;
+                    const budgeted = getBudgetedMessages(effectiveHistory, candidate.value, mode);
+                    return aiService.chat(budgeted, signal, typeof guardedOnDelta === 'function' ? guardedOnDelta : null);
+                }
+            });
+
+            sendResponse({
+                success: true,
+                answer: `${autoOutcome.notePrefix}${autoOutcome.result.text}`,
+                model: autoOutcome.candidate.value,
+                responseModel: autoOutcome.responseModel,
+                resolvedModel: autoOutcome.candidate.value,
+                resolvedProvider: autoOutcome.candidate.provider,
+                selectedModel: modelName,
+                tokenUsage: autoOutcome.result.tokenUsage,
+                usedOCR: request.usedOCR === true || autoOutcome.plan.track === 'text-degraded',
+                degradedNotice: autoOutcome.plan.degradedNotice || null
+            });
+            return;
+        }
 
         if (isGroq && !storage.groqKey && isGuestConfigured()) {
             const parallelCount = request.parallelCount ?? 1;
@@ -211,6 +329,18 @@ export async function handleProviderConfigCheck(request, sendResponse) {
         const currentMode = storage.selectedMode || storage.interactionMode || 'short';
         const inGuestMode = await isGuestMode(storage);
 
+        if (isByokAutoModel(requestedModel)) {
+            sendResponse({
+                success: true,
+                isConfigured: !inGuestMode,
+                isGuestMode: inGuestMode,
+                providerName: 'BYOK Provider Key',
+                model: modelName,
+                selectedModel: requestedModel,
+                mode: currentMode
+            });
+            return;
+        }
         const requirement = getProviderRequirement(modelName);
         const providerName = requirement.isHost ? 'Ollama Host' : `${requirement.label} Key`;
         const isConfigured = requirement.guestCapable
@@ -266,12 +396,12 @@ export async function handleChatWindowModels(sendResponse) {
     }
 }
 
-export async function handleAIRequest(inputContent, type, explicitModel, sendResponse, ocrConfidence, explicitMode, signal = null, sourceBase64Image = null) {
+export async function handleAIRequest(inputContent, type, explicitModel, sendResponse, ocrConfidence, explicitMode, signal = null, sourceBase64Image = null, ocrText = null) {
     let storage = null;
     try {
         storage = await getStorage([
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
-            'customModes', 'enabledProviders', ...PROVIDER_STORAGE_KEYS
+            'customModes', ...AUTO_PREF_STORAGE_KEYS, ...PROVIDER_STORAGE_KEYS
         ]);
         const mode = explicitMode || storage.selectedMode || storage.interactionMode || 'short';
         const requestedModelName = explicitModel || storage.selectedModel || GUEST_DEFAULT_MODEL;
@@ -280,6 +410,9 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
         const usedOCR = type === 'text' && Boolean(sourceBase64Image);
 
         if (inGuestMode) {
+            if (isByokAutoModel(requestedModelName)) {
+                throw new Error('BYOK Auto mode requires at least one enabled provider with a saved API key or Ollama host.');
+            }
             if (!isGuestConfigured()) {
                 throw new Error('Guest Mode is not available. Please add your own API key in the extension popup.');
             }
@@ -325,6 +458,44 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
             return;
         }
 
+        if (isByokAutoModel(modelName)) {
+            const track = type === 'image' ? 'vision' : 'text';
+            const fallbackOcrText = type === 'image' ? (ocrText || null) : null;
+            const autoOutcome = await runByokAutoRequest({
+                storage,
+                mode,
+                track,
+                ocrText: fallbackOcrText,
+                signal,
+                executeCandidate: (aiService, _candidate, _guardedOnDelta, plan) => {
+                    if (plan.track === 'text-degraded' && fallbackOcrText) {
+                        return aiService.askText(fallbackOcrText, signal);
+                    }
+                    return type === 'image'
+                        ? aiService.askImage(inputContent, signal)
+                        : aiService.askText(inputContent, signal);
+                }
+            });
+
+            sendResponse({
+                success: true,
+                answer: `${autoOutcome.notePrefix}${autoOutcome.result.answer}`,
+                model: autoOutcome.candidate.value,
+                selectedModel: requestedModelName,
+                responseModel: autoOutcome.responseModel,
+                resolvedModel: autoOutcome.candidate.value,
+                resolvedProvider: autoOutcome.candidate.provider,
+                tokenUsage: autoOutcome.result.tokenUsage,
+                initialUserMessage: autoOutcome.result.initialUserMessage,
+                usedOCR: usedOCR || autoOutcome.plan.track === 'text-degraded',
+                ocrConfidence,
+                base64Image: sourceBase64Image || (type === 'image' ? inputContent : null),
+                ...(fallbackOcrText ? { ocrText: fallbackOcrText } : {}),
+                degradedNotice: autoOutcome.plan.degradedNotice || null
+            });
+            return;
+        }
+
         const activeKeyOrHost = getProviderCredential(modelName, storage);
         if (!activeKeyOrHost) {
             throw missingCredentialError(modelName);
@@ -352,12 +523,12 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
     }
 }
 
-export async function handleMultiImageRequest(images, explicitModel, textContext, sendResponse, explicitMode, signal = null, onDelta = null) {
+export async function handleMultiImageRequest(images, explicitModel, textContext, sendResponse, explicitMode, signal = null, onDelta = null, ocrText = null) {
     let storage = null;
     try {
         storage = await getStorage([
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
-            'customModes', 'enabledProviders', ...PROVIDER_STORAGE_KEYS
+            'customModes', ...AUTO_PREF_STORAGE_KEYS, ...PROVIDER_STORAGE_KEYS
         ]);
         const mode = explicitMode || storage.selectedMode || storage.interactionMode || 'short';
         const requestedModelName = explicitModel || storage.selectedModel || GUEST_DEFAULT_MODEL;
@@ -365,6 +536,9 @@ export async function handleMultiImageRequest(images, explicitModel, textContext
         const modelName = requestedModelName;
 
         if (inGuestMode) {
+            if (isByokAutoModel(requestedModelName)) {
+                throw new Error('BYOK Auto mode requires at least one enabled provider with a saved API key or Ollama host.');
+            }
             if (!isGuestConfigured()) {
                 throw new Error('Guest Mode is not available. Please add your own API key in the extension popup.');
             }
@@ -399,6 +573,46 @@ export async function handleMultiImageRequest(images, explicitModel, textContext
                 imageCount: images.length,
                 guestInfo,
                 tokenUsage
+            });
+            return;
+        }
+
+        if (isByokAutoModel(modelName)) {
+            const contentArray = [
+                { type: 'text', text: textContext || `Analyze these ${images.length} images and provide a helpful response.` },
+                ...images.map((img) => ({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${img}` } }))
+            ];
+            const visionMessages = [{ role: 'user', content: contentArray }];
+            const fallbackOcr = (typeof ocrText === 'string' && ocrText.trim()) ? ocrText.trim() : null;
+            const autoOutcome = await runByokAutoRequest({
+                storage,
+                mode,
+                track: 'vision',
+                ocrText: fallbackOcr,
+                signal,
+                onDelta,
+                executeCandidate: (aiService, candidate, guardedOnDelta, plan) => {
+                    const candidateMessages = (plan.track === 'text-degraded' && fallbackOcr)
+                        ? [{ role: 'user', content: fallbackOcr }]
+                        : visionMessages;
+                    const budgeted = getBudgetedMessages(candidateMessages, candidate.value, mode);
+                    return aiService.chat(budgeted, signal, typeof guardedOnDelta === 'function' ? guardedOnDelta : null);
+                }
+            });
+
+            sendResponse({
+                success: true,
+                answer: `${autoOutcome.notePrefix}${autoOutcome.result.text}`,
+                model: autoOutcome.candidate.value,
+                selectedModel: requestedModelName,
+                responseModel: autoOutcome.responseModel,
+                resolvedModel: autoOutcome.candidate.value,
+                resolvedProvider: autoOutcome.candidate.provider,
+                tokenUsage: autoOutcome.result.tokenUsage,
+                initialUserMessage: visionMessages[0],
+                imageCount: images.length,
+                usedOCR: autoOutcome.plan.track === 'text-degraded',
+                degradedNotice: autoOutcome.plan.degradedNotice || null
             });
             return;
         }

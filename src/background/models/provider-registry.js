@@ -15,6 +15,28 @@
 // one-line edit in this file — nothing else in the codebase hardcodes them.
 
 const OPENAI_COMPATIBLE_PROVIDERS = {
+    snipask: {
+        id: 'snipask',
+        label: 'Snip & Ask Key',
+        description: '$5 prepaid pack — no provider setup',
+        prefix: 'snipask:',
+        storageKey: 'snipaskKey',
+        toggleId: 'providerSnipAsk',
+        badge: 'SA',
+        logoPath: '../../assets/logos/snipask/snipask.svg',
+        keyPlaceholder: 'Snip & Ask Key',
+        dashboardUrl: 'https://sauravchourasia.me/snip-and-ask/#pricing',
+        apiEndpoint: 'https://snip-ask-guest.saurav04042004.workers.dev/v1/chat/completions',
+        balanceEndpoint: 'https://snip-ask-guest.saurav04042004.workers.dev/v1/balance',
+        supportsStreaming: false,
+        sendExtensionId: true,
+        timeoutMs: 90000,
+        models: [
+            { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite (Fast)', vision: true, chat: true },
+            { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen (Smart)', vision: true, chat: true }
+        ]
+    },
+
     deepseek: {
         id: 'deepseek',
         label: 'DeepSeek',
@@ -204,11 +226,12 @@ function buildModelOptions(config, chatOnly = false) {
         .filter(model => (chatOnly ? model.chat === true : true))
         .map(model => ({
             value: toModelValue(config, model.id),
-            name: chatOnly || !model.vision ? model.name : `${model.name} (Vision)`
+            name: chatOnly || !model.vision ? model.name : `${model.name} (Vision)`,
+            supportsVision: config.textOnly === true ? false : model.vision === true
         }));
 
-    if (!chatOnly) {
-        options.push({ value: `${config.id}:custom`, name: 'Custom Model' });
+    if (!chatOnly && config.customModel) {
+        options.push({ value: `${config.id}:custom`, name: 'Custom Model', supportsVision: false });
     }
 
     return options;

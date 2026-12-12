@@ -75,7 +75,7 @@ test('content scripts never access chrome.storage directly', async () => {
 test('content pref allowlist blocks all API keys and internal tracking keys', () => {
     const secretKeys = [
         'groqKey', 'geminiKey', 'openaiKey', 'openrouterKey', 'ollamaHost',
-        'deepseekKey', 'cerebrasKey', 'zaiKey', 'moonshotKey', 'metaKey',
+        'deepseekKey', 'cerebrasKey', 'zaiKey', 'moonshotKey', 'metaKey', 'snipaskKey',
         'providerHiddenSince', 'guestInstanceId', 'deviceFingerprint', 'enabledProviders'
     ];
 
@@ -170,4 +170,32 @@ test('unused guestUsageCount/guestUsageDate keys are excluded from CONTENT_WRITA
     assert.deepEqual(filterWritablePrefs({ guestUsageCount: 99, guestUsageDate: '2026-12-09', selectedMode: 'short' }), {
         selectedMode: 'short'
     });
+});
+
+test('manifest avoids update-disabling permissions and static content_scripts', async () => {
+    const manifest = JSON.parse(await readFile(new URL('../manifest.json', import.meta.url), 'utf8'));
+    const allowedNoWarningPermissions = new Set([
+        'activeTab',
+        'scripting',
+        'storage',
+        'offscreen',
+        'contextMenus',
+        'sidePanel',
+        'alarms',
+        'notifications'
+    ]);
+
+    for (const perm of manifest.permissions || []) {
+        assert.equal(
+            allowedNoWarningPermissions.has(perm),
+            true,
+            `Permission "${perm}" may trigger a Chrome update disable prompt; move to optional_permissions if needed.`
+        );
+    }
+
+    assert.equal(
+        manifest.content_scripts,
+        undefined,
+        'Static content_scripts with matches trigger update disable prompts; use activeTab + chrome.scripting.executeScript instead.'
+    );
 });

@@ -52,9 +52,10 @@ function isKnownTextOnlyOllamaModel(actualModel) {
 }
 
 class OllamaService extends AbstractAIService {
-    constructor(host, modelName, interactionMode, customPrompt, customModes) {
+    constructor(host, modelName, interactionMode, customPrompt, customModes, options = {}) {
         super(null, modelName, interactionMode, customPrompt, customModes);
         this.actualModel = modelName.replace('ollama:', '');
+        this.timeoutMs = Number(options?.timeoutMs) > 0 ? Number(options.timeoutMs) : LOCAL_TIMEOUT_MS;
 
         const hostUrl = host || "http://localhost:11434";
         const validation = isValidOllamaHost(hostUrl);
@@ -108,7 +109,7 @@ class OllamaService extends AbstractAIService {
                     body: payload,
                     onDelta,
                     signal,
-                    timeoutMs: LOCAL_TIMEOUT_MS
+                    timeoutMs: this.timeoutMs
                 });
                 return {
                     text: result.text,
@@ -116,7 +117,13 @@ class OllamaService extends AbstractAIService {
                     tokenUsage: result.tokenUsage
                 };
             } catch (e) {
-                throw new Error(`Ollama Error: ${e.message}. Ensure 'OLLAMA_ORIGINS="*"' is set.`);
+                if (e?.name === 'AbortError' || e?.isCancelled) {
+                    throw e;
+                }
+                const err = new Error(`Ollama Error: ${e.message}. Ensure 'OLLAMA_ORIGINS="*"' is set.`);
+                if (e?.status) err.status = e.status;
+                if (e?.isTimeout) err.isTimeout = true;
+                throw err;
             }
         }
 
@@ -125,9 +132,13 @@ class OllamaService extends AbstractAIService {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify(payload)
-            }, LOCAL_TIMEOUT_MS, signal);
+            }, this.timeoutMs, signal);
 
-            if (!response.ok) throw new Error("Ollama Connection Failed. Is it running?");
+            if (!response.ok) {
+                const err = new Error("Ollama Connection Failed. Is it running?");
+                err.status = response.status;
+                throw err;
+            }
             const data = await response.json();
 
             return {
@@ -141,7 +152,13 @@ class OllamaService extends AbstractAIService {
             };
 
         } catch (e) {
-            throw new Error(`Ollama Error: ${e.message}. Ensure 'OLLAMA_ORIGINS="*"' is set.`);
+            if (e?.name === 'AbortError' || e?.isCancelled) {
+                throw e;
+            }
+            const err = new Error(`Ollama Error: ${e.message}. Ensure 'OLLAMA_ORIGINS="*"' is set.`);
+            if (e?.status) err.status = e.status;
+            if (e?.isTimeout) err.isTimeout = true;
+            throw err;
         }
     }
 

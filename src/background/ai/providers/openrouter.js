@@ -1,5 +1,5 @@
 import { AbstractAIService } from '../base-service.js';
-import { normalizeProviderErrorMessage } from '../errors.js';
+import { createProviderHttpError } from '../errors.js';
 import { getBudgetedMessages, getMaxTokensForMode } from '../token-budget.js';
 import { OPENROUTER_TIMEOUT_MS, fetchWithTimeout } from '../transport.js';
 import { streamChatCompletions } from '../streaming.js';
@@ -84,7 +84,7 @@ class OpenRouterService extends AbstractAIService {
         const data = await response.json();
 
         if (!response.ok) {
-            throw new Error(normalizeProviderErrorMessage(response, data, 'OpenRouter'));
+            throw createProviderHttpError(response, data, 'OpenRouter');
         }
 
         const answer = data.choices?.[0]?.message?.content;

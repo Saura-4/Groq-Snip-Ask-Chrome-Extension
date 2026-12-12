@@ -230,11 +230,18 @@ function formatRateLimitMessage(response, data, provider) {
 function normalizeProviderErrorMessage(response, data, provider) {
     const status = response.status;
     const apiMessage = getProviderApiMessage(data);
+    const isSnipAsk = typeof provider === 'string' && provider.toLowerCase().includes('snip & ask');
 
     if (status === 402 || isInsufficientBalanceMessage(apiMessage)) {
+        if (isSnipAsk || data?.code === 'INSUFFICIENT_CREDITS') {
+            return 'Your Snip & Ask balance is empty. Buy a new $5 credit pack at sauravchourasia.me/snip-and-ask/#pricing';
+        }
         return `Your ${provider} account is out of credit. Top up or add billing in the ${provider} console, then try again.`;
     }
     if (status === 401) {
+        if (isSnipAsk) {
+            return 'Invalid or revoked key. If you just purchased, wait 5 seconds and try again.';
+        }
         return `Invalid ${provider} API key. Please check your key in extension settings.`;
     }
     if (status === 403) {
@@ -247,6 +254,9 @@ function normalizeProviderErrorMessage(response, data, provider) {
         return REQUEST_TOO_LARGE_MESSAGE;
     }
     if (status === 500 || status === 502 || status === 503) {
+        if (isSnipAsk && status === 503 && typeof data?.error === 'string' && data.error.trim()) {
+            return redactSecrets(data.error.trim());
+        }
         return `${provider} server is temporarily unavailable. Please try again later.`;
     }
     if (status === 0 || (!response.ok && !apiMessage)) {
@@ -256,8 +266,18 @@ function normalizeProviderErrorMessage(response, data, provider) {
     return redactSecrets(apiMessage) || `${provider} error (${status})`;
 }
 
+function createProviderHttpError(response, data, provider) {
+    const message = normalizeProviderErrorMessage(response, data, provider);
+    const err = new Error(message);
+    err.status = response?.status;
+    err.providerName = provider;
+    err.isBalanceError = response?.status === 402 || isInsufficientBalanceMessage(getProviderApiMessage(data));
+    return err;
+}
+
 export {
     REQUEST_TOO_LARGE_MESSAGE,
+    createProviderHttpError,
     extractErrorMessage,
     formatRateLimitMessage,
     getProviderApiMessage,

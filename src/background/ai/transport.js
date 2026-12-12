@@ -11,7 +11,10 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = CLOUD_TIMEOUT_MS,
     if (externalSignal) {
         if (externalSignal.aborted) {
             clearTimeout(timeoutId);
-            throw new Error('Request cancelled.');
+            const err = new Error('Request cancelled.');
+            err.name = 'AbortError';
+            err.isCancelled = true;
+            throw err;
         }
         externalAbortHandler = () => {
             cancelledByUser = true;
@@ -30,7 +33,14 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = CLOUD_TIMEOUT_MS,
     } catch (error) {
         clearTimeout(timeoutId);
         if (error.name === 'AbortError') {
-            throw new Error(cancelledByUser ? 'Request cancelled.' : 'Request timed out. Please try again.');
+            const err = new Error(cancelledByUser ? 'Request cancelled.' : 'Request timed out. Please try again.');
+            if (cancelledByUser) {
+                err.name = 'AbortError';
+                err.isCancelled = true;
+            } else {
+                err.isTimeout = true;
+            }
+            throw err;
         }
         throw error;
     } finally {

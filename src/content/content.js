@@ -88,7 +88,8 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             hidePopupWindowsForSidebarSnip();
         }
 
-        SnipSelection.start(handleSnipComplete);
+        const snipHint = request.mode === 'ocr-copy' ? 'Drag to copy text (ESC to cancel)' : null;
+        SnipSelection.start(handleSnipComplete, { hintText: snipHint });
         sendResponse({ status: "Snip started" });
     }
 
@@ -216,6 +217,53 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return true;
 });
 
+function handleOcrCopyComplete(croppedBase64, requestId) {
+    if (typeof showStatusToast === 'function') {
+        showStatusToast('Extracting text...', { variant: 'loading', duration: 0 });
+    }
+
+    chrome.runtime.sendMessage({
+        action: 'PERFORM_OCR',
+        base64Image: croppedBase64
+    }, async (ocrResponse) => {
+        if (isOverlayRequestCancelled(requestId)) return;
+
+        if (chrome.runtime?.lastError || !ocrResponse) {
+            if (typeof showStatusToast === 'function') {
+                showStatusToast('No readable text found', { variant: 'error', duration: 2500 });
+            }
+            finishOverlayRequest(requestId);
+            return;
+        }
+
+        const rawText = typeof ocrResponse.multilineText === 'string' && ocrResponse.multilineText
+            ? ocrResponse.multilineText
+            : (typeof ocrResponse.text === 'string' ? ocrResponse.text : '');
+        const cleanedText = rawText.trim();
+
+        if (!ocrResponse.success || !cleanedText) {
+            if (typeof showStatusToast === 'function') {
+                showStatusToast('No readable text found', { variant: 'error', duration: 2500 });
+            }
+            finishOverlayRequest(requestId);
+            return;
+        }
+
+        const copied = typeof copyTextToClipboard === 'function'
+            ? await copyTextToClipboard(cleanedText)
+            : false;
+
+        if (typeof showStatusToast === 'function') {
+            if (copied) {
+                showStatusToast(`Copied text (${cleanedText.length} chars)`, { variant: 'success', duration: 2500 });
+            } else {
+                showStatusToast('Could not copy to clipboard', { variant: 'error', duration: 2500 });
+            }
+        }
+        finishOverlayRequest(requestId);
+    });
+}
+
 /**
  * Handle snip selection completion
  * @param {DOMRect} rect - The selection rectangle
@@ -224,6 +272,7 @@ function handleSnipComplete(rect) {
     const requestConfig = pendingSnipConfig || { model: null, mode: null };
     pendingSnipConfig = null;
     const requestId = beginOverlayRequest();
+    const isOcrCopyMode = requestConfig.mode === 'ocr-copy';
 
     // Capture Screenshot
     chrome.runtime.sendMessage({
@@ -244,11 +293,16 @@ function handleSnipComplete(rect) {
             restorePopupWindowsAfterSidebarSnip();
         }
 
-        if (typeof showLoadingCursor === 'function') showLoadingCursor();
+        if (!isOcrCopyMode && typeof showLoadingCursor === 'function') showLoadingCursor();
 
         // Crop the image
         cropImage(response.dataUrl, rect, async (croppedBase64) => {
             if (isOverlayRequestCancelled(requestId)) return;
+
+            if (isOcrCopyMode) {
+                handleOcrCopyComplete(croppedBase64, requestId);
+                return;
+            }
 
             // Show first-time privacy toast (only once per user)
             getContentPrefs(['hasShownSnipToast']).then((res) => {
@@ -302,7 +356,8 @@ function handleSnipComplete(rect) {
                     isGuestMode: configResult.isGuestMode,
                     requestId
                 };
-                const isAutoGuestModel = currentModel === 'groq:auto';
+                const isAutoGuestModel = currentModel === 'groq:auto' || currentModel === 'byok:auto';
+                const isByokAuto = currentModel === 'byok:auto';
 
                 if (!configResult.isConfigured) {
                     showErrorToast(`Please set your ${configResult.providerName} in the extension popup!`, { reportable: false });
@@ -335,11 +390,12 @@ function handleSnipComplete(rect) {
                 }, (ocrResponse) => {
                     if (isOverlayRequestCancelled(requestId)) return;
 
-                    const sendImageFallback = () => {
+                    const sendImageFallback = (fallbackOcrText = null) => {
                         chrome.runtime.sendMessage({
                             action: "ASK_AI",
                             model: currentModel,
                             base64Image: croppedBase64,
+                            ocrText: isByokAuto ? fallbackOcrText : null,
                             mode: currentMode,
                             requestId
                         }, (apiResponse) => handleResponse(apiResponse, responseCtx));
@@ -382,7 +438,7 @@ function handleSnipComplete(rect) {
                             if (isAutoGuestModel) {
                                 console.debug("Auto OCR unreliable; using vision fallback:", ocrResponse.reason || ocrResponse.error || 'unreliable_ocr');
                             }
-                            sendImageFallback();
+                            sendImageFallback(typeof ocrResponse.text === 'string' ? ocrResponse.text.trim() : null);
                         } else {
                             showErrorToast(`No text found in snippet. Since '${currentModel}' cannot see images, please snip clearer text or switch to a Vision model.`, { reportable: false });
                             if (typeof hideLoadingCursor === 'function') hideLoadingCursor();
@@ -423,8 +479,15 @@ function getInitialUserText(initialUserMessage) {
 }
 
 function createUserOcrMetadata(apiResponse) {
-    const ocrText = getInitialUserText(apiResponse.initialUserMessage).trim();
-    if (apiResponse.usedOCR !== true || !apiResponse.base64Image || !ocrText) {
+    if (!apiResponse.base64Image) {
+        return null;
+    }
+    const fallbackOcrText = typeof apiResponse.ocrText === 'string' ? apiResponse.ocrText.trim() : '';
+    const ocrText = getInitialUserText(apiResponse.initialUserMessage).trim() || fallbackOcrText;
+    if (apiResponse.usedOCR !== true) {
+        return fallbackOcrText ? { usedOCR: false, ocrText: fallbackOcrText } : null;
+    }
+    if (!ocrText) {
         return null;
     }
     return {

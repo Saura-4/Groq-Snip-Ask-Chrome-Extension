@@ -22,64 +22,66 @@ function registryProviderFlags(value) {
     return Object.fromEntries(OPENAI_COMPATIBLE_PROVIDER_IDS.map(id => [id, value]));
 }
 
+export const BYOK_AUTO_MODEL = 'byok:auto';
+
 /**
  * All available models organized by provider
  */
 export const ALL_MODELS = {
     groq: [
-        { value: 'groq:auto', name: 'Auto' },
-        { value: 'openai/gpt-oss-20b', name: 'GPT OSS 20B (Fast)' },
-        { value: 'openai/gpt-oss-120b', name: 'GPT OSS 120B' },
-        { value: 'qwen/qwen3.8-27b', name: 'Qwen 3.8 27B (Vision)' },
-        { value: 'meta-models/muse-spark-open', name: 'Muse Spark Open (Vision)', byokOnly: true },
-        { value: 'minimaxai/minimax-m2.7', name: 'MiniMax M2.7', byokOnly: true },
-        { value: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', byokOnly: true },
-        { value: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B (Instant)', byokOnly: true },
-        { value: 'groq:custom', name: 'Custom Model' }
+        { value: 'groq:auto', name: 'Auto', supportsVision: true },
+        { value: 'openai/gpt-oss-20b', name: 'GPT OSS 20B (Fast)', supportsVision: false },
+        { value: 'openai/gpt-oss-120b', name: 'GPT OSS 120B', supportsVision: false },
+        { value: 'qwen/qwen3.8-27b', name: 'Qwen 3.8 27B (Vision)', supportsVision: true },
+        { value: 'meta-models/muse-spark-open', name: 'Muse Spark Open (Vision)', byokOnly: true, supportsVision: true },
+        { value: 'minimaxai/minimax-m2.7', name: 'MiniMax M2.7', byokOnly: true, supportsVision: false },
+        { value: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', byokOnly: true, supportsVision: false },
+        { value: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B (Instant)', byokOnly: true, supportsVision: false },
+        { value: 'groq:custom', name: 'Custom Model', supportsVision: false }
     ],
     google: [
-        { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen (Vision)' },
-        { value: 'gemini-4-neon', name: 'Gemini 4 Neon (Vision)' },
-        { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon (Vision)' },
-        { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash (Vision)' },
-        { value: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite (Vision)' },
-        { value: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro (Vision)' },
-        { value: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite (Vision)' },
-        { value: 'gemma-3-27b-it', name: 'Gemma 3 27B (Vision)' },
-        { value: 'google:custom', name: 'Custom Model' }
+        { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen (Vision)', supportsVision: true },
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon (Vision)', supportsVision: true },
+        { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon (Vision)', supportsVision: true },
+        { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash (Vision)', supportsVision: true },
+        { value: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite (Vision)', supportsVision: true },
+        { value: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro (Vision)', supportsVision: true },
+        { value: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite (Vision)', supportsVision: true },
+        { value: 'gemma-3-27b-it', name: 'Gemma 3 27B (Vision)', supportsVision: true },
+        { value: 'google:custom', name: 'Custom Model', supportsVision: false }
     ],
     openai: [
-        { value: 'openai:gpt-6.2-astra', name: 'GPT-6.2 Astra (Vision)' },
-        { value: 'openai:gpt-6.2-sol', name: 'GPT-6.2 Sol (Vision)' },
-        { value: 'openai:gpt-6.1-terra', name: 'GPT-6.1 Terra (Vision)' },
-        { value: 'openai:gpt-6-luna', name: 'GPT-6 Luna (Vision)' },
-        { value: 'openai:gpt-5.4', name: 'GPT-5.4 (Vision)' },
-        { value: 'openai:gpt-5.4-mini', name: 'GPT-5.4 Mini (Vision)' },
-        { value: 'openai:gpt-5.2', name: 'GPT-5.2 (Vision)' },
-        { value: 'openai:custom', name: 'Custom Model' }
+        { value: 'openai:gpt-6.2-astra', name: 'GPT-6.2 Astra (Vision)', supportsVision: true },
+        { value: 'openai:gpt-6.2-sol', name: 'GPT-6.2 Sol (Vision)', supportsVision: true },
+        { value: 'openai:gpt-6.1-terra', name: 'GPT-6.1 Terra (Vision)', supportsVision: true },
+        { value: 'openai:gpt-6-luna', name: 'GPT-6 Luna (Vision)', supportsVision: true },
+        { value: 'openai:gpt-5.4', name: 'GPT-5.4 (Vision)', supportsVision: true },
+        { value: 'openai:gpt-5.4-mini', name: 'GPT-5.4 Mini (Vision)', supportsVision: true },
+        { value: 'openai:gpt-5.2', name: 'GPT-5.2 (Vision)', supportsVision: true },
+        { value: 'openai:custom', name: 'Custom Model', supportsVision: false }
     ],
     openrouter: [
-        { value: 'openrouter:openrouter/free', name: 'Free Router (Auto)' },
-        { value: 'openrouter:google/gemma-4-31b-it:free', name: 'Gemma 4 31B (Free, Vision)' },
-        { value: 'openrouter:google/gemma-4-26b-a4b-it:free', name: 'Gemma 4 26B (Free, Vision)' },
-        { value: 'openrouter:nvidia/nemotron-3.5-super-vl:free', name: 'Nemotron 3.5 Super VL (Free, Vision)' },
-        { value: 'openrouter:nvidia/nemotron-3.5-lightning:free', name: 'Nemotron 3.5 Lightning (Free)' },
-        { value: 'openrouter:nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron 3 Ultra 550B (Free)' },
-        { value: 'openrouter:openai/gpt-oss-120b:free', name: 'GPT OSS 120B (Free)' },
-        { value: 'openrouter:openai/gpt-oss-20b:free', name: 'GPT OSS 20B (Free, Fast)' },
-        { value: 'openrouter:deepseek/deepseek-r1-0528:free', name: 'DeepSeek R1 (Free)' },
-        { value: 'openrouter:custom', name: 'Custom Model' }
+        { value: 'openrouter:openrouter/free', name: 'Free Router (Auto)', supportsVision: true },
+        { value: 'openrouter:google/gemma-4-31b-it:free', name: 'Gemma 4 31B (Free, Vision)', supportsVision: true },
+        { value: 'openrouter:google/gemma-4-26b-a4b-it:free', name: 'Gemma 4 26B (Free, Vision)', supportsVision: true },
+        { value: 'openrouter:nvidia/nemotron-3.5-super-vl:free', name: 'Nemotron 3.5 Super VL (Free, Vision)', supportsVision: true },
+        { value: 'openrouter:nvidia/nemotron-3.5-lightning:free', name: 'Nemotron 3.5 Lightning (Free)', supportsVision: false },
+        { value: 'openrouter:nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron 3 Ultra 550B (Free)', supportsVision: false },
+        { value: 'openrouter:openai/gpt-oss-120b:free', name: 'GPT OSS 120B (Free)', supportsVision: false },
+        { value: 'openrouter:openai/gpt-oss-20b:free', name: 'GPT OSS 20B (Free, Fast)', supportsVision: false },
+        { value: 'openrouter:deepseek/deepseek-r1-0528:free', name: 'DeepSeek R1 (Free)', supportsVision: false },
+        { value: 'openrouter:custom', name: 'Custom Model', supportsVision: false }
     ],
     ollama: [
-        { value: 'ollama:gemma4', name: 'Gemma 4 (Vision)' },
-        { value: 'ollama:qwen3.5', name: 'Qwen 3.5 (Vision)' },
-        { value: 'ollama:llama4', name: 'Llama 4 (Vision)' },
-        { value: 'ollama:qwen3-vl', name: 'Qwen 3 VL (Vision)' },
-        { value: 'ollama:qwen3-coder', name: 'Qwen 3 Coder' },
-        { value: 'ollama:deepseek-r1', name: 'DeepSeek R1' },
-        { value: 'ollama:gemma3:4b', name: 'Gemma 3 4B' },
-        { value: 'ollama:llava', name: 'LLaVA (Vision)' },
-        { value: 'ollama:custom', name: 'Custom Model' }
+        { value: 'ollama:gemma4', name: 'Gemma 4 (Vision)', supportsVision: true },
+        { value: 'ollama:qwen3.5', name: 'Qwen 3.5 (Vision)', supportsVision: true },
+        { value: 'ollama:llama4', name: 'Llama 4 (Vision)', supportsVision: true },
+        { value: 'ollama:qwen3-vl', name: 'Qwen 3 VL (Vision)', supportsVision: true },
+        { value: 'ollama:qwen3-coder', name: 'Qwen 3 Coder', supportsVision: false },
+        { value: 'ollama:deepseek-r1', name: 'DeepSeek R1', supportsVision: false },
+        { value: 'ollama:gemma3:4b', name: 'Gemma 3 4B', supportsVision: false },
+        { value: 'ollama:llava', name: 'LLaVA (Vision)', supportsVision: true },
+        { value: 'ollama:custom', name: 'Custom Model', supportsVision: false }
     ],
     ...buildRegistryModelLists(false)
 };
@@ -89,53 +91,53 @@ export const ALL_MODELS = {
  */
 export const CHAT_WINDOW_MODELS = {
     groq: [
-        { value: 'groq:auto', name: 'Auto' },
-        { value: 'openai/gpt-oss-20b', name: 'GPT OSS 20B' },
-        { value: 'openai/gpt-oss-120b', name: 'GPT OSS 120B' },
-        { value: 'qwen/qwen3.8-27b', name: 'Qwen 3.8 27B' },
-        { value: 'meta-models/muse-spark-open', name: 'Muse Spark Open', byokOnly: true },
-        { value: 'minimaxai/minimax-m2.7', name: 'MiniMax M2.7', byokOnly: true },
-        { value: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', byokOnly: true },
-        { value: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B', byokOnly: true }
+        { value: 'groq:auto', name: 'Auto', supportsVision: true },
+        { value: 'openai/gpt-oss-20b', name: 'GPT OSS 20B', supportsVision: false },
+        { value: 'openai/gpt-oss-120b', name: 'GPT OSS 120B', supportsVision: false },
+        { value: 'qwen/qwen3.8-27b', name: 'Qwen 3.8 27B', supportsVision: true },
+        { value: 'meta-models/muse-spark-open', name: 'Muse Spark Open', byokOnly: true, supportsVision: true },
+        { value: 'minimaxai/minimax-m2.7', name: 'MiniMax M2.7', byokOnly: true, supportsVision: false },
+        { value: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B', byokOnly: true, supportsVision: false },
+        { value: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B', byokOnly: true, supportsVision: false }
     ],
     google: [
-        { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen' },
-        { value: 'gemini-4-neon', name: 'Gemini 4 Neon' },
-        { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon' },
-        { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
-        { value: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite' },
-        { value: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro' },
-        { value: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite' },
-        { value: 'gemma-3-27b-it', name: 'Gemma 3 27B' }
+        { value: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', supportsVision: true },
+        { value: 'gemini-4-neon', name: 'Gemini 4 Neon', supportsVision: true },
+        { value: 'gemini-4-carbon', name: 'Gemini 4 Carbon', supportsVision: true },
+        { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash', supportsVision: true },
+        { value: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', supportsVision: true },
+        { value: 'gemini-3.1-pro-preview', name: 'Gemini 3.1 Pro', supportsVision: true },
+        { value: 'gemini-3.1-flash-lite-preview', name: 'Gemini 3.1 Flash Lite', supportsVision: true },
+        { value: 'gemma-3-27b-it', name: 'Gemma 3 27B', supportsVision: true }
     ],
     openai: [
-        { value: 'openai:gpt-6.2-astra', name: 'GPT-6.2 Astra' },
-        { value: 'openai:gpt-6.2-sol', name: 'GPT-6.2 Sol' },
-        { value: 'openai:gpt-6.1-terra', name: 'GPT-6.1 Terra' },
-        { value: 'openai:gpt-6-luna', name: 'GPT-6 Luna' },
-        { value: 'openai:gpt-5.4', name: 'GPT-5.4' },
-        { value: 'openai:gpt-5.4-mini', name: 'GPT-5.4 Mini' },
-        { value: 'openai:gpt-5.2', name: 'GPT-5.2' }
+        { value: 'openai:gpt-6.2-astra', name: 'GPT-6.2 Astra', supportsVision: true },
+        { value: 'openai:gpt-6.2-sol', name: 'GPT-6.2 Sol', supportsVision: true },
+        { value: 'openai:gpt-6.1-terra', name: 'GPT-6.1 Terra', supportsVision: true },
+        { value: 'openai:gpt-6-luna', name: 'GPT-6 Luna', supportsVision: true },
+        { value: 'openai:gpt-5.4', name: 'GPT-5.4', supportsVision: true },
+        { value: 'openai:gpt-5.4-mini', name: 'GPT-5.4 Mini', supportsVision: true },
+        { value: 'openai:gpt-5.2', name: 'GPT-5.2', supportsVision: true }
     ],
     openrouter: [
-        { value: 'openrouter:openrouter/free', name: 'Free Router' },
-        { value: 'openrouter:google/gemma-4-31b-it:free', name: 'Gemma 4 31B' },
-        { value: 'openrouter:google/gemma-4-26b-a4b-it:free', name: 'Gemma 4 26B' },
-        { value: 'openrouter:nvidia/nemotron-3.5-super-vl:free', name: 'Nemotron 3.5 Super VL' },
-        { value: 'openrouter:nvidia/nemotron-3.5-lightning:free', name: 'Nemotron 3.5 Lightning' },
-        { value: 'openrouter:nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron 3 Ultra' },
-        { value: 'openrouter:openai/gpt-oss-120b:free', name: 'GPT OSS 120B' },
-        { value: 'openrouter:openai/gpt-oss-20b:free', name: 'GPT OSS 20B' },
-        { value: 'openrouter:deepseek/deepseek-r1-0528:free', name: 'DeepSeek R1' }
+        { value: 'openrouter:openrouter/free', name: 'Free Router', supportsVision: true },
+        { value: 'openrouter:google/gemma-4-31b-it:free', name: 'Gemma 4 31B', supportsVision: true },
+        { value: 'openrouter:google/gemma-4-26b-a4b-it:free', name: 'Gemma 4 26B', supportsVision: true },
+        { value: 'openrouter:nvidia/nemotron-3.5-super-vl:free', name: 'Nemotron 3.5 Super VL', supportsVision: true },
+        { value: 'openrouter:nvidia/nemotron-3.5-lightning:free', name: 'Nemotron 3.5 Lightning', supportsVision: false },
+        { value: 'openrouter:nvidia/nemotron-3-ultra-550b-a55b:free', name: 'Nemotron 3 Ultra', supportsVision: false },
+        { value: 'openrouter:openai/gpt-oss-120b:free', name: 'GPT OSS 120B', supportsVision: false },
+        { value: 'openrouter:openai/gpt-oss-20b:free', name: 'GPT OSS 20B', supportsVision: false },
+        { value: 'openrouter:deepseek/deepseek-r1-0528:free', name: 'DeepSeek R1', supportsVision: false }
     ],
     ollama: [
-        { value: 'ollama:gemma4', name: 'Ollama Gemma 4' },
-        { value: 'ollama:qwen3.5', name: 'Ollama Qwen 3.5' },
-        { value: 'ollama:llama4', name: 'Ollama Llama 4' },
-        { value: 'ollama:qwen3-vl', name: 'Ollama Qwen 3 VL' },
-        { value: 'ollama:qwen3-coder', name: 'Ollama Qwen 3 Coder' },
-        { value: 'ollama:deepseek-r1', name: 'Ollama DeepSeek R1' },
-        { value: 'ollama:gemma3:4b', name: 'Ollama Gemma 3' }
+        { value: 'ollama:gemma4', name: 'Ollama Gemma 4', supportsVision: true },
+        { value: 'ollama:qwen3.5', name: 'Ollama Qwen 3.5', supportsVision: true },
+        { value: 'ollama:llama4', name: 'Ollama Llama 4', supportsVision: true },
+        { value: 'ollama:qwen3-vl', name: 'Ollama Qwen 3 VL', supportsVision: true },
+        { value: 'ollama:qwen3-coder', name: 'Ollama Qwen 3 Coder', supportsVision: false },
+        { value: 'ollama:deepseek-r1', name: 'Ollama DeepSeek R1', supportsVision: false },
+        { value: 'ollama:gemma3:4b', name: 'Ollama Gemma 3', supportsVision: false }
     ],
     ...buildRegistryModelLists(true)
 };
@@ -239,7 +241,7 @@ export async function getCustomSavedModels() {
  * @param {string} modelName - Display name for the model
  * @returns {Promise<boolean>} Success status
  */
-export async function saveCustomModel(provider, modelValue, modelName) {
+export async function saveCustomModel(provider, modelValue, modelName, options = {}) {
     try {
         const customModels = await getCustomSavedModels();
 
@@ -253,12 +255,13 @@ export async function saveCustomModel(provider, modelValue, modelName) {
             return true; // Already saved
         }
 
-        // Add new custom model
+        // Add new custom model (default supportsVision: false unless explicitly known)
         customModels[provider].push({
             value: modelValue,
             name: modelName,
             enabled: true,
-            isCustom: true
+            isCustom: true,
+            supportsVision: options?.supportsVision === true
         });
 
         await chrome.storage.local.set({ customSavedModels: customModels });
@@ -267,6 +270,26 @@ export async function saveCustomModel(provider, modelValue, modelName) {
         console.error('Failed to save custom model:', e);
         return false;
     }
+}
+
+/**
+ * Look up explicit supportsVision metadata for built-in or custom saved models.
+ * Unknown/unlisted custom models default to false.
+ */
+export function isModelVisionSupported(modelValue, customSavedModels = null) {
+    if (!modelValue || typeof modelValue !== 'string') return false;
+    for (const models of Object.values(ALL_MODELS)) {
+        const match = models.find((m) => m.value === modelValue);
+        if (match) return match.supportsVision === true;
+    }
+    if (customSavedModels && typeof customSavedModels === 'object') {
+        for (const models of Object.values(customSavedModels)) {
+            if (!Array.isArray(models)) continue;
+            const match = models.find((m) => m.value === modelValue);
+            if (match) return match.supportsVision === true;
+        }
+    }
+    return false;
 }
 
 /**
@@ -503,7 +526,14 @@ export async function getChatWindowModels(enabledProviders, enabledModels, hidde
     const customSavedModels = await getCustomSavedModels();
     const mergedModels = getMergedModelsWithCustom(CHAT_WINDOW_MODELS, customSavedModels);
 
-    return getFilteredModels(enabledProviders, enabledModels, hiddenModels, isGuestMode, mergedModels, credentialStorage);
+    const models = getFilteredModels(enabledProviders, enabledModels, hiddenModels, isGuestMode, mergedModels, credentialStorage);
+    if (!isGuestMode && models.length > 0 && !models.some((m) => m.value === BYOK_AUTO_MODEL)) {
+        return [
+            { value: BYOK_AUTO_MODEL, name: 'Auto', provider: 'auto', supportsVision: true },
+            ...models
+        ];
+    }
+    return models;
 }
 
 /**

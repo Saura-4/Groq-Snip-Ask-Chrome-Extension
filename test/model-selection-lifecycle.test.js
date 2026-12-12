@@ -448,7 +448,7 @@ test('handleContinueChat and GroqService support groq:auto in Guest Mode and BYO
 test('AVAILABLE_MODELS_CHANGED broadcast triggers on key/provider/model changes and contains zero secrets', () => {
     const triggerKeys = [
         'groqKey', 'geminiKey', 'openaiKey', 'openrouterKey', 'ollamaHost',
-        'deepseekKey', 'cerebrasKey', 'zaiKey', 'moonshotKey', 'metaKey',
+        'deepseekKey', 'cerebrasKey', 'zaiKey', 'moonshotKey', 'metaKey', 'snipaskKey',
         'enabledProviders', 'enabledModels', 'hiddenModels', 'customModels', 'customSavedModels'
     ];
 
@@ -706,4 +706,99 @@ test('Mid-conversation Vision <-> text-only switching and Popup <-> Side Panel h
     assert.equal(ui.currentModel, 'groq:auto');
     assert.equal(ui.modelSelect.value, 'groq:auto');
     assert.equal(ui.compareBtn.disabled, true);
+});
+
+test('isVisionModel recognizes snipask:* curated models and byok:auto follow-ups preserve vision context only for non-OCR snips', async () => {
+    const sentMessages = [];
+    const env = loadContentChatEnv({
+        chromeSendMessage: (msg, cb) => {
+            sentMessages.push(msg);
+            if (msg.action === 'GET_CHAT_WINDOW_MODELS') {
+                const res = {
+                    success: true,
+                    isGuestMode: false,
+                    models: [
+                        { value: 'byok:auto', name: 'Auto' },
+                        { value: 'gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+                        { value: 'snipask:curated-1', name: 'Curated Fast' }
+                    ]
+                };
+                if (cb) cb(res);
+                return Promise.resolve(res);
+            }
+            if (msg.action === 'GET_CONTENT_PREFS') {
+                const res = { success: true, values: { selectedModel: 'byok:auto', selectedMode: 'short' } };
+                if (cb) cb(res);
+                return Promise.resolve(res);
+            }
+            if (msg.action === 'CONTINUE_CHAT') {
+                const res = {
+                    success: true,
+                    answer: 'Follow-up answer',
+                    model: 'gemini-3.8-flash',
+                    responseModel: 'Gemini · Gemini 3.8 Flash',
+                    selectedModel: 'byok:auto'
+                };
+                if (cb) cb(res);
+                return Promise.resolve(res);
+            }
+            const ok = { success: true };
+            if (cb) cb(ok);
+            return Promise.resolve(ok);
+        }
+    });
+
+    assert.equal(env.isVisionModel('snipask:curated-1'), true);
+    assert.equal(env.isVisionModel('snipask:curated-2'), true);
+
+    // 1. Non-OCR snipped image (diagram/chart) in byok:auto includes image_url and passes partial ocrText on follow-up
+    const diagramSession = env.window.SnipAskSession.buildSessionFromApiResponse({
+        success: true,
+        answer: 'Bar chart summary',
+        model: 'gemini-3.8-flash',
+        responseModel: 'Gemini · Gemini 3.8 Flash',
+        selectedModel: 'byok:auto',
+        initialUserMessage: [
+            { type: 'text', text: 'Analyze this image.' },
+            { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,DIAGRAM_IMG' } }
+        ],
+        usedOCR: false,
+        ocrText: 'Chart Axis 2025',
+        base64Image: 'DIAGRAM_IMG'
+    }, { model: 'byok:auto', mode: 'short', isGuestMode: false });
+
+    const diagramUi = await env.FloatingChatUI.createFromSession(diagramSession);
+    await diagramUi.sendMessageDirect('What does the spike mean?', 1, 'short');
+
+    const diagramContinueReq = sentMessages.filter((m) => m.action === 'CONTINUE_CHAT').pop();
+    assert.equal(diagramContinueReq.model, 'byok:auto');
+    assert.equal(diagramContinueReq.ocrText, 'Chart Axis 2025');
+    assert.equal(
+        diagramContinueReq.history.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url')),
+        true,
+        'Non-OCR snipped image must remain attached for byok:auto follow-up'
+    );
+
+    // 2. High-confidence OCR snip in byok:auto keeps includeVisionImages=false on follow-up
+    const ocrSession = env.window.SnipAskSession.buildSessionFromApiResponse({
+        success: true,
+        answer: 'Text summary',
+        model: 'openai/gpt-oss-20b',
+        responseModel: 'Groq · GPT OSS 20B',
+        selectedModel: 'byok:auto',
+        initialUserMessage: 'Clear extracted paragraph text',
+        usedOCR: true,
+        base64Image: 'TEXT_IMG'
+    }, { model: 'byok:auto', mode: 'short', isGuestMode: false });
+
+    const ocrUi = await env.FloatingChatUI.createFromSession(ocrSession);
+    await ocrUi.sendMessageDirect('Translate this', 1, 'short');
+
+    const ocrContinueReq = sentMessages.filter((m) => m.action === 'CONTINUE_CHAT').pop();
+    assert.equal(ocrContinueReq.model, 'byok:auto');
+    assert.equal(
+        ocrContinueReq.history.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === 'image_url')),
+        false,
+        'High-confidence OCR snip must stay text-only on byok:auto follow-up'
+    );
 });

@@ -25,6 +25,7 @@ const SnipSelection = {
 
     /** @type {Function|null} Callback when selection completes */
     onComplete: null,
+    hintText: null,
 
     /**
      * Wait until browser has painted after removing selection UI.
@@ -43,10 +44,11 @@ const SnipSelection = {
      * Start the snipping process
      * @param {Function} onComplete - Callback(rect) when selection completes
      */
-    start(onComplete) {
+    start(onComplete, options = {}) {
         if (this.isSelecting) return;
         this.isSelecting = true;
         this.onComplete = onComplete;
+        this.hintText = options?.hintText || null;
 
         this.createGlassPane();
         this.createSelectionBox();
@@ -139,6 +141,32 @@ const SnipSelection = {
             this.cancel();
         };
         this.glassPane.appendChild(cancelBtn);
+
+        if (this.hintText) {
+            const hintPill = document.createElement("div");
+            hintPill.id = "snip-mode-hint";
+            hintPill.textContent = this.hintText;
+            hintPill.style.cssText = `
+                position: fixed;
+                top: 20px;
+                left: 50%;
+                transform: translateX(-50%);
+                z-index: 2147483647;
+                background: rgba(16,16,16,0.92);
+                color: #f4f4f5;
+                border: 1px solid rgba(255,107,74,0.42);
+                padding: 7px 14px;
+                border-radius: 999px;
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                font-size: 12px;
+                font-weight: 500;
+                line-height: 1;
+                pointer-events: none;
+                box-shadow: 0 10px 28px rgba(0,0,0,0.32);
+                white-space: nowrap;
+            `;
+            this.glassPane.appendChild(hintPill);
+        }
 
         // Safety timeout: auto-cancel after 30 seconds
         this.safetyTimeout = setTimeout(() => {
@@ -250,6 +278,8 @@ const SnipSelection = {
 
         // Minimum size check
         if (rect.width < 10 || rect.height < 10) {
+            this.onComplete = null;
+            this.hintText = null;
             window.restoreSnipAskPopupWindows?.();
             return;
         }
@@ -257,6 +287,7 @@ const SnipSelection = {
         // Call completion callback
         const completionCallback = this.onComplete;
         this.onComplete = null;
+        this.hintText = null;
         if (completionCallback) {
             this.waitForOverlayRemoval(() => {
                 completionCallback(rect);
@@ -289,6 +320,7 @@ const SnipSelection = {
         }
         this.isSelecting = false;
         this.onComplete = null;
+        this.hintText = null;
         window.restoreSnipAskPopupWindows?.();
 
         // If in snip-again mode, restore chat windows

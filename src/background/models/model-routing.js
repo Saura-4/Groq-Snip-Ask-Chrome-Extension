@@ -2,6 +2,7 @@ import { getProviderConfigForModel } from './provider-registry.js';
 
 function getModelProvider(modelName) {
     if (!modelName || typeof modelName !== 'string') return 'groq';
+    if (isByokAutoModel(modelName)) return 'auto';
     if (modelName.startsWith('groq:')) return 'groq';
     if (modelName.startsWith('google:')) return 'google';
     if (modelName.startsWith('openai:')) return 'openai';
@@ -44,6 +45,14 @@ function isAutoGuestModel(modelName) {
     return modelName === 'groq:auto';
 }
 
+function isByokAutoModel(modelName) {
+    return modelName === 'byok:auto';
+}
+
+function isAnyAutoModel(modelName) {
+    return isAutoGuestModel(modelName) || isByokAutoModel(modelName);
+}
+
 function resolveGuestModel(modelName, fallbackModel) {
     if (isAutoGuestModel(modelName)) {
         return modelName;
@@ -81,6 +90,8 @@ export {
     isOpenAIModel,
     isRegistryProviderModel,
     isAutoGuestModel,
+    isByokAutoModel,
+    isAnyAutoModel,
     resolveGuestModel,
     normalizeProviderScopedModelName
 };

@@ -45,9 +45,13 @@ test('registry entries are internally consistent and collision-free', () => {
         assert.ok(config.models.length > 0, `${config.id} needs at least one model`);
         assert.ok(config.models.some(m => m.chat === true), `${config.id} needs a chat-dropdown model`);
 
-        // The host permission must actually cover the endpoint origin.
+        // Optional host permissions (when defined) must match the endpoint origin.
         const origin = new URL(config.apiEndpoint).origin;
-        assert.equal(config.hostPermission, `${origin}/*`, `${config.id} host permission mismatch`);
+        if (config.id === 'snipask') {
+            assert.equal(config.hostPermission, undefined, 'snipask uses CORS and must not define hostPermission');
+        } else {
+            assert.equal(config.hostPermission, `${origin}/*`, `${config.id} host permission mismatch`);
+        }
 
         assert.equal(prefixes.has(config.prefix), false, `duplicate prefix ${config.prefix}`);
         assert.equal(storageKeys.has(config.storageKey), false, `duplicate storage key ${config.storageKey}`);
@@ -58,14 +62,26 @@ test('registry entries are internally consistent and collision-free', () => {
     assert.equal(getProviderStorageKeys().length, Object.keys(OPENAI_COMPATIBLE_PROVIDERS).length);
 });
 
-test('registry host permissions are all declared in the manifest', async () => {
+test('manifest host_permissions stays strictly scoped to the 4 original domains and optional_host_permissions covers registry providers', async () => {
     const { readFileSync } = await import('node:fs');
     const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
 
+    assert.deepEqual(manifest.host_permissions, [
+        'https://api.groq.com/*',
+        'https://api.openai.com/*',
+        'https://generativelanguage.googleapis.com/*',
+        'https://openrouter.ai/*'
+    ]);
+    assert.ok(manifest.optional_host_permissions.includes('http://*/*'));
+    assert.ok(manifest.optional_host_permissions.includes('https://*/*'));
+
     for (const config of Object.values(OPENAI_COMPATIBLE_PROVIDERS)) {
-        assert.ok(
+        if (config.id === 'snipask') continue;
+        assert.ok(config.hostPermission?.startsWith('https://'), `${config.id} needs runtime hostPermission`);
+        assert.equal(
             manifest.host_permissions.includes(config.hostPermission),
-            `manifest is missing host permission ${config.hostPermission} for ${config.id}`
+            false,
+            `${config.id} hostPermission must remain optional in manifest.json`
         );
     }
 });
@@ -111,6 +127,7 @@ test('model options carry the provider prefix and a custom entry', () => {
 
 test('custom model patterns accept real ids and reject junk', () => {
     for (const config of Object.values(OPENAI_COMPATIBLE_PROVIDERS)) {
+        if (!config.customModel) continue;
         for (const model of config.models) {
             assert.ok(
                 config.customModel.pattern.test(model.id),
@@ -139,6 +156,19 @@ test('unverified registry providers are marked beta: true while Z.AI remains unb
     assert.equal(OPENAI_COMPATIBLE_PROVIDERS.moonshot.beta, true);
     assert.equal(OPENAI_COMPATIBLE_PROVIDERS.meta.beta, true);
     assert.notEqual(OPENAI_COMPATIBLE_PROVIDERS.zai.beta, true);
+});
+
+test('snipask managed provider disables streaming and custom models', () => {
+    const snipask = OPENAI_COMPATIBLE_PROVIDERS.snipask;
+    assert.ok(snipask, 'snipask provider must exist in registry');
+    assert.equal(snipask.supportsStreaming, false);
+    assert.equal(snipask.customModel, undefined);
+    const options = buildModelOptions(snipask, false);
+    assert.deepEqual(options.map((o) => o.value), [
+        'snipask:gemini-3.5-flash-lite',
+        'snipask:gemini-4-hydrogen'
+    ]);
+    assert.equal(options.some((o) => o.value.endsWith(':custom')), false);
 });
 
 test('popup.html places Beta badges only on OpenAI and OpenRouter among built-in providers', async () => {

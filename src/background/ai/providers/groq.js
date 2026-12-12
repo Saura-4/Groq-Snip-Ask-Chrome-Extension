@@ -1,6 +1,6 @@
 import { isAutoGuestModel, normalizeProviderScopedModelName } from '../../models/model-routing.js';
 import { AbstractAIService } from '../base-service.js';
-import { normalizeProviderErrorMessage } from '../errors.js';
+import { createProviderHttpError } from '../errors.js';
 import { getBudgetedMessages, getMaxTokensForMode } from '../token-budget.js';
 import { CLOUD_TIMEOUT_MS, fetchWithTimeout } from '../transport.js';
 import { streamChatCompletions } from '../streaming.js';
@@ -160,9 +160,7 @@ class GroqService extends AbstractAIService {
 
         const data = await response.json();
         if (!response.ok) {
-            const err = new Error(normalizeProviderErrorMessage(response, data, 'Groq'));
-            err.status = response.status;
-            throw err;
+            throw createProviderHttpError(response, data, 'Groq');
         }
 
         const rawContent = data.choices?.[0]?.message?.content;

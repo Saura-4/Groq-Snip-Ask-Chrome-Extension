@@ -163,10 +163,24 @@ function analyzeOCRQuality(text) {
     }
 
     // 4. Clean and truncate
-    let cleanedText = text
+    const cleanedTextRaw = text
         .replace(/[^\x20-\x7E\n\t]/g, ' ')  // Replace non-printable with space
         .replace(/\s+/g, ' ')                 // Collapse whitespace
         .trim();
+
+    let cleanedText = cleanedTextRaw;
+
+    const multilineRaw = text
+        .replace(/[^\x20-\x7E\r\n\t]/g, ' ')
+        .replace(/\r\n?/g, '\n')
+        .split('\n')
+        .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+        .join('\n')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+    const multilineText = multilineRaw.length > OCR_CONFIG.MAX_OUTPUT_CHARS
+        ? multilineRaw.substring(0, OCR_CONFIG.MAX_OUTPUT_CHARS).trim()
+        : multilineRaw;
 
     // 5. Truncate if too long (prevents token waste)
     const wasTruncated = cleanedText.length > OCR_CONFIG.MAX_OUTPUT_CHARS;
@@ -182,6 +196,7 @@ function analyzeOCRQuality(text) {
     return {
         isValid: true,
         cleanedText,
+        multilineText,
         wasTruncated,
         stats: {
             originalLength: text.length,
@@ -276,6 +291,7 @@ async function runOCR(base64Image) {
 
         return {
             text: qualityCheck.cleanedText,
+            multilineText: qualityCheck.multilineText,
             confidence: numericConfidence,
             success: true,
             reliable: reliableCheck.reliable,
