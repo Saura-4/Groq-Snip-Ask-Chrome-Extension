@@ -349,13 +349,34 @@ test('calculateManagedCostMicroUsd computes 3x markup micro-USD costs accurately
         supportsVision: true,
         contextWindow: 1000000,
         inputMicroUsdPerToken: 1.50,
-        outputMicroUsdPerToken: 7.50
+        outputMicroUsdPerToken: 7.50,
+        thinkingLevel: 'low'
+    });
+    assert.deepEqual(MANAGED_MODEL_PRICING['gemini-4-neon'], {
+        name: 'Gemini 4 Neon',
+        supportsVision: true,
+        contextWindow: 1000000,
+        inputMicroUsdPerToken: 3.00,
+        outputMicroUsdPerToken: 15.00,
+        thinkingLevel: 'low'
+    });
+    assert.deepEqual(MANAGED_MODEL_PRICING['gemini-4-carbon'], {
+        name: 'Gemini 4 Carbon',
+        supportsVision: true,
+        contextWindow: 1000000,
+        inputMicroUsdPerToken: 4.00,
+        outputMicroUsdPerToken: 20.00,
+        thinkingLevel: 'medium'
     });
 
     // (1000 * 0.30 + 200 * 2.50) * 3 = (300 + 500) * 3 = 2400 microUSD
     assert.equal(calculateManagedCostMicroUsd('gemini-3.5-flash-lite', 1000, 200), 2400);
     // (1000 * 1.50 + 200 * 7.50) * 3 = (1500 + 1500) * 3 = 9000 microUSD
     assert.equal(calculateManagedCostMicroUsd('gemini-4-hydrogen', 1000, 200), 9000);
+    // (1000 * 3.00 + 200 * 15.00) * 3 = (3000 + 3000) * 3 = 18000 microUSD
+    assert.equal(calculateManagedCostMicroUsd('gemini-4-neon', 1000, 200), 18000);
+    // (1000 * 4.00 + 200 * 20.00) * 3 = (4000 + 4000) * 3 = 24000 microUSD
+    assert.equal(calculateManagedCostMicroUsd('gemini-4-carbon', 1000, 200), 24000);
     // Floor at 1 microUSD
     assert.equal(calculateManagedCostMicroUsd('gemini-3.5-flash-lite', 0, 0), 1);
 });
@@ -825,6 +846,10 @@ test('worker GET /v1/models syncs from MANAGED_MODEL_PRICING, sets cache/CORS he
         contextWindow: cfg.contextWindow || 128000
     }));
     assert.deepEqual(payload, { models: expectedModels });
+    assert.equal(payload.models.length, 4);
+    for (const modelEntry of payload.models) {
+        assert.deepEqual(Object.keys(modelEntry).sort(), ['contextWindow', 'id', 'name', 'supportsVision']);
+    }
 
     const postRes = await worker.fetch(new Request('https://worker.example.com/v1/models', {
         method: 'POST',
@@ -1039,4 +1064,78 @@ test('base-service prompts use clean UTF-8 em-dash and preview mock falls back t
     assert.equal(baseService.includes('—'), true);
     assert.equal(previewMock.includes("'2.0.3'"), false);
     assert.equal(previewMock.includes("'2.0.4'"), true);
+});
+
+test('managed Gemini requests attach model-specific thinkingConfig.thinkingLevel and omit it for flash-lite', async () => {
+    const db = createManagedDbMock();
+    const rawKey = 'snip_managed_thinking_test_key';
+    const keyHash = await sha256Hex(rawKey);
+    db.keys.set(keyHash, {
+        key_hash: keyHash,
+        key_prefix: rawKey.slice(0, 8),
+        external_order_id: 'pay_thinking_01',
+        status: 'active',
+        credits_microusd: 5_000_000,
+        velocity_limit: 20,
+        total_requests: 0,
+        total_tokens: 0
+    });
+
+    const env = {
+        DB: db,
+        ALLOWED_EXTENSION_IDS: 'test-ext-id',
+        PAID_GEMINI_API_KEY: 'AIza_PAID_ONLY_KEY'
+    };
+
+    const prevFetch = globalThis.fetch;
+    const upstreamPayloads = [];
+    try {
+        globalThis.fetch = async (url, init) => {
+            upstreamPayloads.push({ url, body: JSON.parse(init.body) });
+            return new Response(JSON.stringify({
+                candidates: [{ content: { parts: [{ text: 'ok' }] } }],
+                usageMetadata: { promptTokenCount: 100, candidatesTokenCount: 20, totalTokenCount: 120 }
+            }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        };
+
+        const cases = [
+            { model: 'gemini-3.5-flash-lite', expectedThinkingLevel: undefined },
+            { model: 'gemini-4-hydrogen', expectedThinkingLevel: 'low' },
+            { model: 'gemini-4-neon', expectedThinkingLevel: 'low' },
+            { model: 'gemini-4-carbon', expectedThinkingLevel: 'medium' }
+        ];
+
+        for (const { model, expectedThinkingLevel } of cases) {
+            const res = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'Origin': 'chrome-extension://test-ext-id',
+                    'X-Extension-Id': 'test-ext-id',
+                    'Authorization': `Bearer ${rawKey}`
+                },
+                body: JSON.stringify({
+                    model,
+                    messages: [{ role: 'user', content: 'Test thinking config' }],
+                    max_tokens: 256,
+                    temperature: 0.2
+                })
+            }), env);
+            assert.equal(res.status, 200, `Expected 200 for ${model}`);
+        }
+
+        assert.equal(upstreamPayloads.length, cases.length);
+        cases.forEach(({ model, expectedThinkingLevel }, idx) => {
+            const genConfig = upstreamPayloads[idx].body.generationConfig;
+            assert.equal(genConfig.temperature, 0.2);
+            assert.equal(genConfig.maxOutputTokens, 256);
+            if (expectedThinkingLevel === undefined) {
+                assert.equal('thinkingConfig' in genConfig, false, `${model} must omit thinkingConfig`);
+            } else {
+                assert.deepEqual(genConfig.thinkingConfig, { thinkingLevel: expectedThinkingLevel }, `${model} thinkingLevel mismatch`);
+            }
+        });
+    } finally {
+        globalThis.fetch = prevFetch;
+    }
 });
