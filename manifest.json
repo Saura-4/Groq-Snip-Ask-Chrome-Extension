@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Snip & Ask - AI Screen Assistant",
   "short_name": "Snip & Ask",
-  "version": "2.0.3",
+  "version": "2.0.4",
   "description": "Snip anything on your screen for instant AI answers — no tab switching. Free Guest Mode or BYOK (Groq, Gemini, OpenAI & more).",
   "permissions": [
     "activeTab",

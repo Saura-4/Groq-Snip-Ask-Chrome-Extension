@@ -500,6 +500,9 @@ test('POST /v1/chat/completions and GET /v1/balance enforce auth, credits, rate 
             body: JSON.stringify({ model: 'gemini-3.5-flash-lite', messages: [{ role: 'user', content: 'Hi' }] })
         }), env);
         assert.equal(emptyRes.status, 402);
+        const emptyJson = await emptyRes.json();
+        assert.equal(emptyJson.code, 'INSUFFICIENT_CREDITS');
+        assert.equal(emptyJson.error, 'Insufficient credits. Buy a new $5 Snip & Ask Key to continue.');
     } finally {
         globalThis.fetch = prevFetch;
     }
@@ -679,10 +682,10 @@ test('Managed /v1/chat/completions never deducts credits on upstream 429/503/net
     }
 });
 
-test('Guest HARD_CAP and NETWORK_DAILY_LIMIT messages promote BYOK and Managed Key without "free BYOK", while manifest stays 2.0.3', async () => {
+test('Guest HARD_CAP and NETWORK_DAILY_LIMIT messages promote BYOK and Snip & Ask Key without "free BYOK", and manifest is bumped to 2.0.4', async () => {
     const { readFileSync } = await import('node:fs');
     const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '2.0.3');
+    assert.equal(manifest.version, '2.0.4');
 
     const createGuestDb = ({ userUsage = 0, ipUsage = 0 } = {}) => ({
         prepare(sql) {
@@ -742,7 +745,7 @@ test('Guest HARD_CAP and NETWORK_DAILY_LIMIT messages promote BYOK and Managed K
     assert.equal(hardCapData.code, 'HARD_CAP');
     assert.equal(
         hardCapData.message,
-        'Daily Guest limit reached — shared free API quotas have tightened. Use Bring Your Own Key (BYOK) for higher limits, or skip setup with a $5 one-time Managed Key at sauravchourasia.me/snip-and-ask/#pricing.'
+        'Daily Guest limit reached — shared free API quotas have tightened. Use Bring Your Own Key (BYOK) for higher limits, or skip setup with a $5 one-time Snip & Ask Key at sauravchourasia.me/snip-and-ask/#pricing.'
     );
     assert.doesNotMatch(hardCapData.message, /free BYOK/i);
 
@@ -751,7 +754,7 @@ test('Guest HARD_CAP and NETWORK_DAILY_LIMIT messages promote BYOK and Managed K
     const networkCapData = await networkCapRes.json();
     assert.equal(networkCapData.code, 'NETWORK_DAILY_LIMIT');
     assert.match(networkCapData.message, /Bring Your Own Key \(BYOK\)/);
-    assert.match(networkCapData.message, /\$5 one-time Managed Key at sauravchourasia\.me\/snip-and-ask\/#pricing/);
+    assert.match(networkCapData.message, /\$5 one-time Snip & Ask Key at sauravchourasia\.me\/snip-and-ask\/#pricing/);
     assert.doesNotMatch(networkCapData.message, /free BYOK/i);
 });
 

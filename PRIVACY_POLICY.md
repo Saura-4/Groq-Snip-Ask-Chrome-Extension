@@ -1,6 +1,6 @@
 # Privacy Policy for Snip & Ask
 
-**Last updated:** December 11, 2026
+**Last updated:** December 13, 2026
 
 ## What stays in your browser
 
@@ -10,7 +10,7 @@
 
 ## Screenshots, selected text, and AI responses
 
-Screenshots and selected text are processed only when you request an answer. They are sent to the provider you selected. In Guest Mode, they first pass through the Snip & Ask Cloudflare Worker, which forwards the request to Groq. They are not written to the extension's local storage or to the Worker database.
+Screenshots and selected text are processed only when you request an answer. They are sent to the provider you selected. In Guest Mode, they first pass through the Snip & Ask Cloudflare Worker, which forwards the request to Google Gemini or Groq. They are not written to the extension's local storage or to the Worker database.
 
 ## Guest Mode abuse prevention
 
@@ -18,11 +18,11 @@ Guest Mode stores a random installation ID locally. For rate limiting, the Worke
 
 Guest Mode does not use behavioral analytics or collect prompts, images, OCR text, API keys, browsing history, names, or email addresses for analytics.
 
-## Snip & Ask Managed Keys
+## Snip & Ask Keys
 
-- **No account or login required:** Purchasing and using a prepaid Snip & Ask Managed Key requires no user account or sign-in inside the extension.
-- **Key storage and hashing:** Your Managed Key is stored locally in `chrome.storage.local` (trusted extension contexts only) and stored on the Cloudflare Worker D1 database solely as a SHA-256 hash (never plaintext) alongside remaining credit balance, request counts, and token counts for billing and rate limiting.
-- **No prompt or screenshot storage:** Prompts and screenshots sent with a Managed Key are forwarded to the selected AI provider and are never stored on our servers.
+- **No account or login required:** Purchasing and using a prepaid Snip & Ask Key requires no user account or sign-in inside the extension.
+- **Key storage and hashing:** Your Snip & Ask Key is stored locally in `chrome.storage.local` (trusted extension contexts only) and stored on the Cloudflare Worker D1 database solely as a SHA-256 hash (never plaintext) alongside remaining credit balance, request counts, and token counts for billing and rate limiting.
+- **No prompt or screenshot storage:** Prompts and screenshots sent with a Snip & Ask Key are forwarded to the selected AI provider and are never stored on our servers.
 - **Payment processing:** Checkout, payment processing, invoicing, and tax compliance are handled by Dodo Payments as Merchant of Record ([https://dodopayments.com/privacy-policy](https://dodopayments.com/privacy-policy)). Snip & Ask does not receive or store your payment card details.
 
 ## Voluntary error & issue reports
