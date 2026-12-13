@@ -280,13 +280,27 @@ function hideLoadingCursor(options = {}) {
 }
 
 
+let _visionCapabilityModels = [];
+
+function setVisionModelCapabilities(models) {
+    _visionCapabilityModels = Array.isArray(models) ? models : [];
+}
+
 /**
  * Helper to identify Vision Models
  * @param {string} modelName - The model name to check
+ * @param {Array|null} availableModels - Optional live model list with supportsVision metadata
  * @returns {boolean} - True if the model supports vision/images
  */
-function isVisionModel(modelName) {
+function isVisionModel(modelName, availableModels = null) {
     if (!modelName) return false;
+    const capabilitySource = Array.isArray(availableModels) ? availableModels : _visionCapabilityModels;
+    if (Array.isArray(capabilitySource) && capabilitySource.length > 0) {
+        const matched = capabilitySource.find((m) => m && m.value === modelName);
+        if (matched && typeof matched.supportsVision === 'boolean') {
+            return matched.supportsVision;
+        }
+    }
     const lower = modelName.toLowerCase();
 
     // Text-only providers: never send an image, even when the model name looks

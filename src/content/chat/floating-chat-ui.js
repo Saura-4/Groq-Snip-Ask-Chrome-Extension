@@ -75,6 +75,9 @@ class FloatingChatUI {
             this.availableModels = modelResult.models;
             this.isGuestMode = modelResult.isGuestMode === true;
             this._hasLiveModels = true;
+            if (typeof setVisionModelCapabilities === 'function') {
+                setVisionModelCapabilities(this.availableModels);
+            }
         } else {
             // Fallback: minimal default if background script fails
             console.warn('Failed to fetch models from background:', modelResult?.error);
@@ -109,7 +112,7 @@ class FloatingChatUI {
      * Close and cleanup the chat window
      */
     close() {
-        // Cleanup drag listeners to prevent memory leaks
+        // Cleanup drag, bubble, and window capture keyboard listeners to prevent memory leaks
         if (this._dragCleanup) {
             this._dragCleanup();
             this._dragCleanup = null;
@@ -117,6 +120,10 @@ class FloatingChatUI {
         if (this._bubbleCleanup) {
             this._bubbleCleanup();
             this._bubbleCleanup = null;
+        }
+        if (this._windowKeyCleanup) {
+            this._windowKeyCleanup();
+            this._windowKeyCleanup = null;
         }
 
         // Trigger exit animation if container exists
@@ -388,11 +395,13 @@ class FloatingChatUI {
         this.shadow = this.host.attachShadow({ mode: 'closed' });
 
         this.container = document.createElement("div");
+        this.container.className = "chat-container";
         this.container.style.cssText = `
             position: fixed; 
             width: 480px; height: 580px;
             background: var(--sa-surface-base);
             color: var(--sa-text-primary);
+            color-scheme: dark;
             border: var(--sa-border-strong); border-radius: var(--sa-radius-xl);
             box-shadow: var(--sa-shadow-overlay);
             display: flex; flex-direction: column;
@@ -412,6 +421,11 @@ class FloatingChatUI {
         style.textContent = `
             ${designVars}
 
+            :host,
+            .chat-container {
+                color-scheme: dark;
+            }
+
             /* WINDOW TRANSITIONS */
             @keyframes slideIn {
                 from { opacity: 0; transform: translateY(20px) scale(0.95); }
@@ -422,29 +436,171 @@ class FloatingChatUI {
                 to { opacity: 0; transform: translateY(10px) scale(0.95); }
             }
 
+            /* PROSE & MARKDOWN (.sa-markdown) */
+            .sa-markdown {
+                font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+                font-size: 13.5px;
+                line-height: 1.6;
+                color: #d4d4d8;
+                word-wrap: break-word;
+            }
+            .sa-markdown > *:first-child { margin-top: 0; }
+            .sa-markdown > *:last-child { margin-bottom: 0; }
+            .sa-markdown p { margin: 0 0 10px 0; }
+            .sa-markdown h1,
+            .sa-markdown h2,
+            .sa-markdown h3,
+            .sa-markdown h4,
+            .sa-markdown h5,
+            .sa-markdown h6 {
+                color: #f4f4f5;
+                font-weight: 600;
+                line-height: 1.3;
+                margin: 14px 0 6px 0;
+            }
+            .sa-markdown h1 { font-size: 16px; }
+            .sa-markdown h2 { font-size: 14.5px; }
+            .sa-markdown h3 { font-size: 13.5px; }
+            .sa-markdown h4,
+            .sa-markdown h5,
+            .sa-markdown h6 { font-size: 13px; color: #a1a1aa; }
+            .sa-markdown ul,
+            .sa-markdown ol {
+                margin: 8px 0;
+                padding-left: 20px;
+            }
+            .sa-markdown ul { list-style: disc; }
+            .sa-markdown ol { list-style: decimal; }
+            .sa-markdown li {
+                margin: 4px 0;
+                color: #e4e4e7;
+                line-height: 1.6;
+            }
+            .sa-markdown li::marker {
+                color: #ff8a6d;
+                font-weight: 600;
+            }
+            .sa-markdown li > p { margin: 2px 0; }
+            .sa-markdown blockquote {
+                border-left: 3px solid #f55036;
+                margin: 10px 0;
+                padding: 6px 12px;
+                color: #a1a1aa;
+                background: rgba(245, 80, 54, 0.06);
+                border-radius: 0 6px 6px 0;
+            }
+            .sa-markdown blockquote p { margin: 0; }
+            .sa-markdown hr {
+                border: none;
+                height: 1px;
+                background: rgba(255, 255, 255, 0.10);
+                margin: 12px 0;
+            }
+            .sa-markdown strong { color: #f4f4f5; font-weight: 600; }
+            .sa-markdown em { color: #e4e4e7; }
+            .sa-markdown del { color: #71717a; }
+            .sa-markdown a {
+                color: #ff8a6d;
+                text-decoration: underline;
+                text-underline-offset: 2px;
+                text-decoration-color: rgba(255, 138, 109, 0.45);
+            }
+            .sa-markdown a:hover { color: #ffb09c; }
+            .sa-markdown :not(pre) > code {
+                background: rgba(255, 255, 255, 0.07);
+                color: #e4e4e7;
+                border: 1px solid rgba(255, 255, 255, 0.08);
+                padding: 1px 5px;
+                border-radius: 4px;
+                font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+                font-size: 0.88em;
+            }
+
             /* MARKDOWN TABLES */
-            .table-container { overflow-x: auto; border-radius: var(--sa-radius-md); border: var(--sa-border-default); background: var(--sa-surface-panel); margin: var(--sa-space-5) 0; box-shadow: inset 0 1px 0 rgba(255,255,255,0.02); }
+            .table-container { overflow-x: auto; border-radius: var(--sa-radius-md); border: var(--sa-border-default); background: var(--sa-surface-panel); margin: 10px 0; }
             table { width: 100%; border-collapse: collapse; font-size: var(--sa-type-body); line-height: var(--sa-leading-normal); text-align: left; }
-            th { background: var(--sa-surface-header); padding: var(--sa-space-5) var(--sa-space-6); color: var(--sa-text-muted); font-weight: var(--sa-font-semibold); border-bottom: var(--sa-border-default); }
-            td { padding: var(--sa-space-5) var(--sa-space-6); border-bottom: var(--sa-border-subtle); color: var(--sa-text-soft); }
+            th { background: var(--sa-surface-header); padding: 8px 11px; color: var(--sa-text-muted); font-weight: var(--sa-font-semibold); border-bottom: var(--sa-border-default); }
+            td { padding: 8px 11px; border-bottom: var(--sa-border-subtle); color: var(--sa-text-soft); }
             tr:last-child td { border-bottom: none; }
             
-            /* ENHANCED CODE BLOCKS */
-            .code-block-wrapper { background: var(--sa-surface-field); border: var(--sa-border-default); border-radius: var(--sa-radius-md); overflow: hidden; margin: var(--sa-space-5) 0; }
-            .code-header { display: flex; justify-content: space-between; align-items: center; background: var(--sa-surface-header); padding: var(--sa-space-3) var(--sa-space-6); border-bottom: var(--sa-border-default); }
-            .lang-label { font-size: var(--sa-type-caption); line-height: var(--sa-leading-tight); color: var(--sa-text-subtle); font-weight: var(--sa-font-semibold); letter-spacing: 0; }
-            .copy-btn { background: transparent; border: none; color: var(--sa-text-muted); font-size: var(--sa-type-meta); line-height: var(--sa-leading-tight); cursor: pointer; display: flex; align-items: center; gap: var(--sa-space-2); }
-            .copy-btn:hover { color: var(--sa-text-strong); }
-            pre { margin: 0; padding: var(--sa-space-6); overflow-x: auto; }
-            code { font-family: 'JetBrains Mono', monospace; font-size: var(--sa-type-small); line-height: var(--sa-leading-normal); color: var(--sa-text-soft); }
+            /* ENHANCED CODE BLOCKS & SYNTAX TOKENS */
+            .code-block-wrapper { background: #0d0d0d; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: var(--sa-radius-md); overflow: hidden; margin: 10px 0; }
+            .code-header { display: flex; justify-content: space-between; align-items: center; background: #161616; padding: 6px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+            .lang-label { font-size: 10px; line-height: 1.2; color: #787878; font-weight: 600; letter-spacing: 0.4px; text-transform: uppercase; }
+            .copy-btn { background: transparent; border: none; color: #888; font-size: 11px; line-height: 1.2; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px; border-radius: 4px; transition: color 0.15s ease; }
+            .copy-btn:hover { color: #f4f4f5; }
+            pre { margin: 0; padding: 12px; overflow-x: auto; }
+            pre code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 12px; line-height: 1.55; color: #d4d4d8; display: block; }
+            .sa-tok-kw { color: #ff8a6d; font-weight: 500; }
+            .sa-tok-str { color: #a5d6a7; }
+            .sa-tok-cmt { color: #71717a; font-style: italic; }
+            .sa-tok-num { color: #f6c177; }
+            .sa-tok-fn { color: #93c5fd; }
+
+            /* THIN CUSTOM SCROLLBARS (NO WINDOWS ARROWS) */
+            .chat-messages-scroll::-webkit-scrollbar,
+            .sa-markdown pre::-webkit-scrollbar,
+            .sa-markdown .table-container::-webkit-scrollbar,
+            .chat-followup-input::-webkit-scrollbar {
+                width: 5px;
+                height: 5px;
+            }
+            .chat-messages-scroll::-webkit-scrollbar-track,
+            .sa-markdown pre::-webkit-scrollbar-track,
+            .sa-markdown .table-container::-webkit-scrollbar-track,
+            .chat-followup-input::-webkit-scrollbar-track {
+                background: transparent;
+            }
+            .chat-messages-scroll::-webkit-scrollbar-thumb,
+            .sa-markdown pre::-webkit-scrollbar-thumb,
+            .sa-markdown .table-container::-webkit-scrollbar-thumb,
+            .chat-followup-input::-webkit-scrollbar-thumb {
+                background: #3a3a3a;
+                border-radius: 999px;
+            }
+            .chat-messages-scroll::-webkit-scrollbar-thumb:hover,
+            .sa-markdown pre::-webkit-scrollbar-thumb:hover,
+            .sa-markdown .table-container::-webkit-scrollbar-thumb:hover,
+            .chat-followup-input::-webkit-scrollbar-thumb:hover {
+                background: #525252;
+            }
+            .chat-messages-scroll::-webkit-scrollbar-button,
+            .sa-markdown pre::-webkit-scrollbar-button,
+            .sa-markdown .table-container::-webkit-scrollbar-button,
+            .chat-followup-input::-webkit-scrollbar-button {
+                display: none;
+                width: 0;
+                height: 0;
+            }
 
             /* HEADER TOOLBAR */
-            .chat-header-select {
+            .chat-header {
+                gap: 6px;
+            }
+            .chat-header-title {
+                flex: 1 1 0;
+                min-width: 0;
+                overflow: hidden;
+                display: flex;
+                align-items: center;
+                gap: 6px;
+            }
+            .chat-header-select,
+            .chat-model-select,
+            .chat-mode-select {
                 box-sizing: border-box;
                 height: var(--sa-control-xl);
-                background: var(--sa-surface-control);
+                min-width: 0;
+                flex: 1 1 0;
+                width: auto;
+                max-width: 100%;
+                overflow: hidden;
+                text-overflow: ellipsis;
+                color-scheme: dark;
+                background: rgba(255, 255, 255, 0.04);
+                background-color: #181818;
                 color: var(--sa-text-strong);
-                border: var(--sa-border-strong);
+                border: 1px solid rgba(255, 255, 255, 0.08);
                 border-radius: var(--sa-radius-md);
                 padding: 0 var(--sa-space-5);
                 font-size: var(--sa-type-body);
@@ -452,13 +608,30 @@ class FloatingChatUI {
                 line-height: var(--sa-leading-tight);
                 cursor: pointer;
                 outline: none;
-                box-shadow: inset 0 1px 0 rgba(255,255,255,0.03);
                 transition: background var(--sa-transition-normal), border-color var(--sa-transition-normal), color var(--sa-transition-normal);
             }
             .chat-header-select:hover,
-            .chat-header-select:focus {
-                background: var(--sa-surface-control-hover);
-                border-color: rgba(255,107,74,0.20);
+            .chat-header-select:focus,
+            .chat-model-select:hover,
+            .chat-model-select:focus,
+            .chat-mode-select:hover,
+            .chat-mode-select:focus {
+                background-color: #202020;
+                border-color: rgba(255, 255, 255, 0.14);
+            }
+            .chat-model-select option,
+            .chat-mode-select option,
+            .chat-header-select option {
+                background-color: #141414;
+                color: #e8e8e8;
+            }
+            .chat-model-select optgroup,
+            .chat-mode-select optgroup,
+            .chat-header-select optgroup {
+                background-color: #1a1a1a;
+                color: #ff8a6d;
+                font-style: normal;
+                font-weight: 600;
             }
             .chat-header-actions {
                 box-sizing: border-box;
@@ -468,10 +641,9 @@ class FloatingChatUI {
                 gap: var(--sa-space-1);
                 padding: var(--sa-space-1);
                 flex: 0 0 auto;
-                background: var(--sa-surface-base);
-                border: var(--sa-border-default);
+                background: rgba(255, 255, 255, 0.02);
+                border: 1px solid rgba(255, 255, 255, 0.06);
                 border-radius: var(--sa-radius-lg);
-                box-shadow: inset 0 1px 0 rgba(255,255,255,0.02);
             }
             .chat-header-action {
                 box-sizing: border-box;
@@ -600,8 +772,6 @@ class FloatingChatUI {
                 font-size: var(--sa-type-body);
                 line-height: var(--sa-leading-normal);
                 outline: none;
-                scrollbar-width: thin;
-                scrollbar-color: #404040 transparent;
             }
             .chat-followup-input::placeholder {
                 color: var(--sa-text-subtle);
@@ -611,10 +781,10 @@ class FloatingChatUI {
                 width: var(--sa-control-lg);
                 height: var(--sa-control-lg);
                 min-width: var(--sa-control-lg);
-                border: 1px solid rgba(255,107,74,0.18);
+                border: 1px solid rgba(255, 255, 255, 0.06);
                 border-radius: var(--sa-radius-md);
-                background: rgba(255,107,74,0.14);
-                color: var(--sa-accent-soft);
+                background: rgba(255, 255, 255, 0.04);
+                color: #777;
                 cursor: pointer;
                 display: inline-flex;
                 align-items: center;
@@ -633,9 +803,29 @@ class FloatingChatUI {
                 display: block;
             }
             .chat-send-btn:hover:not(:disabled) {
-                background: rgba(255,107,74,0.20);
-                border-color: rgba(255,107,74,0.30);
-                color: var(--sa-accent-soft);
+                background: rgba(255, 255, 255, 0.08);
+                border-color: rgba(255, 255, 255, 0.14);
+                color: #d4d4d8;
+            }
+            .chat-send-btn.is-active {
+                background: #f55036;
+                border-color: rgba(255, 255, 255, 0.12);
+                color: #ffffff;
+            }
+            .chat-send-btn.is-active:hover:not(:disabled) {
+                background: #e0432b;
+                border-color: rgba(255, 255, 255, 0.18);
+                color: #ffffff;
+            }
+            .chat-send-btn.is-stop {
+                background: rgba(255, 255, 255, 0.08);
+                border-color: rgba(255, 255, 255, 0.14);
+                color: #f4f4f5;
+            }
+            .chat-send-btn.is-stop:hover:not(:disabled) {
+                background: rgba(245, 80, 54, 0.18);
+                border-color: rgba(245, 80, 54, 0.36);
+                color: #ff8a6d;
             }
             .chat-send-btn:focus-visible {
                 outline: none;
@@ -646,9 +836,9 @@ class FloatingChatUI {
             }
             .chat-send-btn:disabled {
                 cursor: default;
-                background: rgba(255,255,255,0.035);
+                background: rgba(255,255,255,0.03);
                 border-color: transparent;
-                color: var(--sa-text-muted);
+                color: #555;
             }
             
             /* TYPING INDICATOR */
@@ -666,8 +856,9 @@ class FloatingChatUI {
             .stop-btn:active { transform: scale(0.94); }
             
             /* MATH BLOCKS (LaTeX) */
-            .math-block { background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: var(--sa-radius-sm); padding: var(--sa-space-6) var(--sa-space-8); margin: var(--sa-space-5) 0; overflow-x: auto; text-align: center; }
-            .math-inline { background: rgba(139, 92, 246, 0.15); padding: var(--sa-space-1) var(--sa-space-3); border-radius: var(--sa-radius-xs); color: #c4b5fd; }
+            .math-block { background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: var(--sa-radius-sm); padding: var(--sa-space-6) var(--sa-space-8); margin: var(--sa-space-5) 0; overflow-x: auto; text-align: center; font-family: ui-monospace, 'Cambria Math', serif; color: #c4b5fd; }
+            .math-label { font-size: 10px; color: #8b5cf6; display: block; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px; }
+            .math-inline { background: rgba(139, 92, 246, 0.15); padding: 1px 5px; border-radius: var(--sa-radius-xs); color: #c4b5fd; }
             .katex { font-size: 1.1em; color: #c4b5fd; }
             .katex-display { margin: 0.5em 0; }
         `;
@@ -676,18 +867,20 @@ class FloatingChatUI {
         // Header with model selector
         const header = document.createElement("div");
         this.header = header;
+        header.className = "chat-header";
         header.style.cssText = `
             padding: 7px var(--sa-space-5);
             background: var(--sa-surface-header);
             border-bottom: var(--sa-border-default);
             cursor: move; display: flex; justify-content: flex-start; align-items: center;
-            border-radius: var(--sa-radius-xl) var(--sa-radius-xl) 0 0; user-select: none; gap: var(--sa-space-4);
+            border-radius: var(--sa-radius-xl) var(--sa-radius-xl) 0 0; user-select: none; gap: 6px;
             position: relative;
             border-top: var(--sa-border-top-accent);
         `;
 
         const titleSection = document.createElement("div");
-        titleSection.style.cssText = "display: flex; align-items: center; gap: var(--sa-space-4); flex: 1 1 auto; min-width: 0;";
+        titleSection.className = "chat-header-title";
+        titleSection.style.cssText = "display: flex; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; overflow: hidden;";
 
         const brandIcon = document.createElement("img");
         brandIcon.src = chrome.runtime.getURL("assets/icons/icon-32.png");
@@ -703,12 +896,7 @@ class FloatingChatUI {
 
         // Model selector dropdown
         this.modelSelect = document.createElement("select");
-        this.modelSelect.className = "chat-header-select";
-        this.modelSelect.style.cssText = `
-            flex: 1 1 auto;
-            min-width: 72px;
-            max-width: 220px;
-        `;
+        this.modelSelect.className = "chat-header-select chat-model-select";
 
         // Populate options
         this.availableModels.forEach(m => {
@@ -732,12 +920,7 @@ class FloatingChatUI {
 
         // Mode selector dropdown
         this.modeSelect = document.createElement("select");
-        this.modeSelect.className = "chat-header-select";
-        this.modeSelect.style.cssText = `
-            flex: 0 1 140px;
-            min-width: 124px;
-            max-width: 150px;
-        `;
+        this.modeSelect.className = "chat-header-select chat-mode-select";
 
         // Load all modes from storage (includes built-in and user-created modes)
         // This matches how popup.js handles modes - storage is the source of truth
@@ -788,26 +971,27 @@ class FloatingChatUI {
         actionGroup.className = "chat-header-actions";
 
         // Snip Again button
+        const snipMaskId = `overlaySnipPivotCutout-${this.uiId}`;
         const snipAgainBtn = document.createElement("button");
         snipAgainBtn.type = "button";
         this.snipAgainBtn = snipAgainBtn;
         snipAgainBtn.className = "chat-header-action";
-        snipAgainBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><line x1="20" y1="4" x2="8.12" y2="15.88"/><line x1="14.47" y1="14.48" x2="20" y2="20"/><line x1="8.12" y1="8.12" x2="12" y2="12"/></svg>`;
+        snipAgainBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 128 128" aria-hidden="true"><defs><mask id="${snipMaskId}"><rect width="128" height="128" fill="#ffffff"/><circle cx="64" cy="80" r="3.6" fill="#000000"/></mask></defs><g fill="currentColor" stroke="none" mask="url(#${snipMaskId})"><path d="M 28,20 C 29,34 36,48 56,82 L 66,73 L 28,20 Z"/><path fill-rule="evenodd" d="M 62,84 L 72,77 C 77,85 80,91 86,93 A 17.5,17.5 0 1,1 78.5,109 C 78.5,102 74,94 62,84 Z M 95,99 A 10,10 0 1,0 95,119 A 10,10 0 1,0 95,99 Z"/><path fill-rule="evenodd" d="M 66,84 L 56,77 C 51,85 48,91 42,93 A 17.5,17.5 0 1,0 49.5,109 C 49.5,102 54,94 66,84 Z M 33,99 A 10,10 0 1,0 33,119 A 10,10 0 1,0 33,99 Z"/><path d="M 105,1 L 64,50 L 77,50 L 56,77 L 66,84 L 101,38 L 87,38 Z"/></g></svg>`;
         snipAgainBtn.title = "Snip and add to this chat";
         snipAgainBtn.onclick = () => this.startSnipAgain();
         actionGroup.appendChild(snipAgainBtn);
 
-        // Compare button
+        // Compare button (split-columns icon)
         const compareBtn = document.createElement("button");
         compareBtn.type = "button";
         this.compareBtn = compareBtn;
         compareBtn.className = "chat-header-action";
-        compareBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>`;
+        compareBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/></svg>`;
         compareBtn.title = "Compare with another model";
         compareBtn.onclick = () => {
             if (this.isGuestMode) {
                 if (typeof showErrorToast === 'function') {
-                    showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.', { reportable: false });
+                    showErrorToast('Compare mode requires a Snip & Ask Key or your own API key (BYOK). Add one in API Keys to unlock.', { reportable: false });
                 }
                 return;
             }
@@ -818,7 +1002,7 @@ class FloatingChatUI {
         actionGroup.addEventListener("click", (e) => {
             if (this.isGuestMode && this.compareBtn && (e.target === this.compareBtn || this.compareBtn.contains(e.target))) {
                 if (typeof showErrorToast === 'function') {
-                    showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.', { reportable: false });
+                    showErrorToast('Compare mode requires a Snip & Ask Key or your own API key (BYOK). Add one in API Keys to unlock.', { reportable: false });
                 }
             }
         });
@@ -861,7 +1045,7 @@ class FloatingChatUI {
         minimizeBtn.type = "button";
         this.minimizeBtn = minimizeBtn;
         minimizeBtn.className = "chat-header-action";
-        minimizeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
+        minimizeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>`;
         minimizeBtn.title = "Minimize to bubble";
         minimizeBtn.onclick = () => this.minimize();
         actionGroup.appendChild(minimizeBtn);
@@ -871,7 +1055,7 @@ class FloatingChatUI {
         this.closeBtn = closeBtn;
         closeBtn.id = "closeBtn";
         closeBtn.className = "chat-header-action";
-        closeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
+        closeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`;
         actionGroup.appendChild(closeBtn);
         header.appendChild(actionGroup);
 
@@ -881,11 +1065,11 @@ class FloatingChatUI {
 
         // Chat Body
         this.chatBody = document.createElement("div");
+        this.chatBody.className = "chat-messages-scroll";
         this.chatBody.style.cssText = `
             flex-grow: 1; overflow-y: auto; overflow-x: hidden; padding: var(--sa-space-8);
             display: flex; flex-direction: column; gap: var(--sa-space-8);
             background: var(--sa-surface-canvas);
-            scrollbar-width: thin; scrollbar-color: #404040 transparent;
             scroll-behavior: smooth;
             min-height: 0;
         `;
@@ -908,6 +1092,7 @@ class FloatingChatUI {
         this.input.addEventListener('input', () => {
             this.input.style.height = 'auto';
             this.input.style.height = Math.min(this.input.scrollHeight, 112) + 'px';
+            this._updateComposerButton();
         });
 
         // Prevent host page (GitHub, Gmail, etc.) from capturing keyboard events
@@ -928,14 +1113,11 @@ class FloatingChatUI {
         this.sendBtn = document.createElement("button");
         this.sendBtn.type = "button";
         this.sendBtn.className = "chat-send-btn";
-        this.sendBtn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.75M4.5 7.25 8 3.75l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-        this.sendBtn.title = "Send";
-        this.sendBtn.setAttribute("aria-label", "Send");
-        this.sendBtn.onclick = () => this.handleSend();
+        this._updateComposerButton();
 
         // Consolidated keyboard handlers for follow-up input.
-        // We listen on both `keydown` and `beforeinput` so Enter-to-send remains
-        // reliable on pages that aggressively intercept key events.
+        // We listen on window capture (for sites like chatgpt.com that intercept
+        // retargeted Shadow DOM events before host capture), plus input keydown/beforeinput.
         const isPlainEnter = (e) => {
             if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) return false;
             return e.key === 'Enter' || e.code === 'Enter' || e.code === 'NumpadEnter';
@@ -974,6 +1156,38 @@ class FloatingChatUI {
         this.makeDraggable(header);
 
         this.container.addEventListener('mouseup', () => this.saveState());
+
+        // Prevent host-page window/document capture listeners (e.g. chatgpt.com)
+        // from stealing focus when events retarget at the closed Shadow DOM boundary.
+        const onWindowKeyCapture = (e) => {
+            if (!this.host) return;
+            if (e.target !== this.host && document.activeElement !== this.host) return;
+
+            if (e.type === 'keydown' && this.shadow?.activeElement === this.input) {
+                if (isPlainEnter(e)) {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    this.handleSend();
+                    return;
+                }
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopImmediatePropagation();
+                    this.close();
+                    return;
+                }
+            }
+
+            e.stopImmediatePropagation();
+        };
+        window.addEventListener('keydown', onWindowKeyCapture, { capture: true });
+        window.addEventListener('keyup', onWindowKeyCapture, { capture: true });
+        window.addEventListener('keypress', onWindowKeyCapture, { capture: true });
+        this._windowKeyCleanup = () => {
+            window.removeEventListener('keydown', onWindowKeyCapture, { capture: true });
+            window.removeEventListener('keyup', onWindowKeyCapture, { capture: true });
+            window.removeEventListener('keypress', onWindowKeyCapture, { capture: true });
+        };
 
         // Prevent ALL keyboard events from reaching the host page
         // This is critical for sites like GitHub/Gmail that have aggressive keyboard shortcuts
@@ -1082,10 +1296,10 @@ class FloatingChatUI {
         if (!this.displayModeBtn) return;
 
         if (this.displayMode === 'sidebar') {
-            this.displayModeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3"/><path d="M16 8l5 4-5 4"/><path d="M21 12H9"/></svg>`;
+            this.displayModeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3"/><path d="M16 8l5 4-5 4"/><path d="M21 12H9"/></svg>`;
             this.displayModeBtn.title = 'Pop out to popup';
         } else {
-            this.displayModeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16"/></svg>`;
+            this.displayModeBtn.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>`;
             this.displayModeBtn.title = 'Move to sidebar';
         }
     }
@@ -1096,7 +1310,7 @@ class FloatingChatUI {
         if (this.isGuestMode) {
             this.compareBtn.disabled = true;
             this.compareBtn.classList.add('disabled');
-            this.compareBtn.title = 'Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.';
+            this.compareBtn.title = 'Compare mode requires a Snip & Ask Key or your own API key (BYOK). Add one in API Keys to unlock.';
             this.compareBtn.setAttribute('aria-disabled', 'true');
         } else {
             this.compareBtn.disabled = false;
@@ -1129,6 +1343,9 @@ class FloatingChatUI {
         this.availableModels = nextModels;
         this.isGuestMode = nextIsGuest;
         this._hasLiveModels = true;
+        if (typeof setVisionModelCapabilities === 'function') {
+            setVisionModelCapabilities(this.availableModels);
+        }
 
         const sessionApi = typeof window !== 'undefined' ? window.SnipAskSession : null;
         this.currentModel = typeof sessionApi?.resolveAvailableModelSelection === 'function'
@@ -1268,6 +1485,7 @@ class FloatingChatUI {
         this._requestFinishedNotified = false;
         this._requestInFlight = true;
         this._activeRequestId = crypto.randomUUID();
+        this._updateComposerButton();
 
         const container = document.createElement("div");
         container.className = "typing-container";
@@ -1301,13 +1519,19 @@ class FloatingChatUI {
     _handleStopRequest() {
         const requestId = this._activeRequestId;
         this._requestCancelled = true;
+        this._isStreaming = false;
+        if (typeof this._cancelActiveStream === 'function') {
+            const cancelFn = this._cancelActiveStream;
+            this._cancelActiveStream = null;
+            cancelFn();
+        }
         this.removeTypingIndicator();
 
         // Tell background to abort this window's in-progress request.
         chrome.runtime.sendMessage({ action: "CANCEL_AI_REQUEST", requestId });
 
         // Show stopped message
-        this.addMessage('assistant', 'â¹ Response stopped by user.', this.currentModel, true);
+        this.addMessage('assistant', '⏹ Response stopped by user.', this.currentModel, true);
 
         // Re-enable input since this window's response is done
         this._notifyRequestFinished();
@@ -1317,20 +1541,56 @@ class FloatingChatUI {
         if (this._requestFinishedNotified) return;
         this._requestFinishedNotified = true;
         this._requestInFlight = false;
+        this._isStreaming = false;
+        this._updateComposerButton();
         WindowManager.onResponseReceived();
     }
 
     /**
      * Remove typing indicator from chat
      */
-    removeTypingIndicator() {
+    removeTypingIndicator(options = {}) {
         const existing = this.chatBody.querySelector("#typing-indicator");
         if (existing) existing.remove();
-        this._requestInFlight = false;
+        if (!options?.keepInFlight) {
+            this._requestInFlight = false;
+        }
+        this._updateComposerButton();
     }
 
     isGeneratingResponse() {
-        return Boolean(this._requestInFlight || this.chatBody?.querySelector("#typing-indicator"));
+        return Boolean(this._requestInFlight || this._isStreaming || this.chatBody?.querySelector("#typing-indicator"));
+    }
+
+    _updateComposerButton() {
+        if (!this.sendBtn) return;
+
+        if (this.isGeneratingResponse()) {
+            this.sendBtn.disabled = false;
+            this.sendBtn.classList.add('is-stop');
+            this.sendBtn.classList.remove('is-active');
+            this.sendBtn.style.opacity = '1';
+            this.sendBtn.title = 'Stop generating';
+            this.sendBtn.setAttribute('aria-label', 'Stop generating');
+            this.sendBtn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg>';
+            this.sendBtn.onclick = () => this._handleStopRequest();
+            return;
+        }
+
+        const inputDisabled = Boolean(this.input && this.input.disabled);
+        const hasText = Boolean(this.input && this.input.value.trim().length > 0);
+        this.sendBtn.disabled = inputDisabled;
+        this.sendBtn.classList.remove('is-stop');
+        if (!inputDisabled && hasText) {
+            this.sendBtn.classList.add('is-active');
+        } else {
+            this.sendBtn.classList.remove('is-active');
+        }
+        this.sendBtn.style.opacity = '';
+        this.sendBtn.title = 'Send';
+        this.sendBtn.setAttribute('aria-label', 'Send');
+        this.sendBtn.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 12.5V3.75M4.5 7.25 8 3.75l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        this.sendBtn.onclick = () => this.handleSend();
     }
 
     /**
@@ -1340,10 +1600,11 @@ class FloatingChatUI {
      */
     _getModelDisplayName(modelValue) {
         if (!modelValue) return 'AI';
+        const stripLabelTags = (label) => String(label || '').replace(/\s*\((?:Vision|Fast|Smart|Instant)\)/gi, '').trim() || 'AI';
         const found = this.availableModels.find(m => m.value === modelValue);
-        if (found) return found.name;
-        if (typeof modelValue === 'string' && modelValue.includes(' Â· ')) {
-            return modelValue;
+        if (found) return stripLabelTags(found.name);
+        if (typeof modelValue === 'string' && modelValue.includes(' · ')) {
+            return stripLabelTags(modelValue);
         }
         const guestVisionNames = {
             'gemini-3.5-flash-lite': 'Gemini 3.5 Flash Lite',
@@ -1352,7 +1613,7 @@ class FloatingChatUI {
         };
         if (guestVisionNames[modelValue]) return guestVisionNames[modelValue];
         const parts = modelValue.split(/[/:]/);
-        return parts[parts.length - 1] || 'AI';
+        return stripLabelTags(parts[parts.length - 1] || 'AI');
     }
 
     _isVisionFallbackModel(modelValue) {
@@ -1722,7 +1983,7 @@ class FloatingChatUI {
                         updateLocalGuestCache(response.guestInfo);
                     }
                 } else {
-                    this.addMessage('assistant', "âš ï¸ Error: " + (response?.error || "Unknown error"), this.currentModel, true);
+                    this.addMessage('assistant', "⚠️ Error: " + (response?.error || "Unknown error"), this.currentModel, true);
                 }
             });
         } else {
@@ -1761,13 +2022,13 @@ class FloatingChatUI {
                                 updateLocalGuestCache(response.guestInfo);
                             }
                         } else {
-                            this.addMessage('assistant', "âš ï¸ Error: " + (response?.error || "Unknown error"), this.currentModel, true);
+                            this.addMessage('assistant', "⚠️ Error: " + (response?.error || "Unknown error"), this.currentModel, true);
                         }
                     });
                 } else {
                     this.removeTypingIndicator();
                     if (this._requestCancelled) return;
-                    this.addMessage('assistant', "âš ï¸ OCR failed - no text extracted from image", this.currentModel, true);
+                    this.addMessage('assistant', "⚠️ OCR failed - no text extracted from image", this.currentModel, true);
                 }
             });
         }
@@ -1817,7 +2078,7 @@ class FloatingChatUI {
             summary += '\n\n---\n[Additional context from conversation:]\n';
 
             if (snipAgainCount > 0) {
-                summary += `â€¢ User added ${snipAgainCount} more screenshot(s) to analyze\n`;
+                summary += `• User added ${snipAgainCount} more screenshot(s) to analyze\n`;
             }
 
             // Include text follow-ups (condensed)
@@ -1826,7 +2087,7 @@ class FloatingChatUI {
                 const truncated = text.length > 100
                     ? text.substring(0, 100) + '...'
                     : text;
-                summary += `â€¢ Follow-up ${i + 1}: "${truncated}"\n`;
+                summary += `• Follow-up ${i + 1}: "${truncated}"\n`;
             });
         }
 
@@ -1840,7 +2101,7 @@ class FloatingChatUI {
     async spawnCompareWindow() {
         if (this.isGuestMode) {
             if (typeof showErrorToast === 'function') {
-                showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.');
+                showErrorToast('Compare mode requires a Snip & Ask Key or your own API key (BYOK). Add one in API Keys to unlock.', { reportable: false });
             }
             return;
         }
@@ -1870,10 +2131,7 @@ class FloatingChatUI {
             this.input.style.opacity = disabled ? '0.5' : '1';
             this.input.placeholder = disabled ? 'Waiting for responses...' : 'Ask about this answer...';
         }
-        if (this.sendBtn) {
-            this.sendBtn.disabled = disabled;
-            this.sendBtn.style.opacity = disabled ? '0.5' : '1';
-        }
+        this._updateComposerButton();
     }
 
     /**
@@ -1965,7 +2223,7 @@ class FloatingChatUI {
                     updateLocalGuestCache(response.guestInfo);
                 }
             } else {
-                this.addMessage('assistant', "âš ï¸ Error: " + (response?.error || "Unknown error"), modelToUse, true);
+                this.addMessage('assistant', "⚠️ Error: " + (response?.error || "Unknown error"), modelToUse, true);
             }
         } catch (e) {
             this.removeTypingIndicator();
@@ -1973,7 +2231,7 @@ class FloatingChatUI {
                 this._notifyRequestFinished();
                 return;
             }
-            this.addMessage('assistant', "âš ï¸ Network Error: " + e.message, modelToUse, true);
+            this.addMessage('assistant', "⚠️ Network Error: " + e.message, modelToUse, true);
         }
         this._notifyRequestFinished();
     }
@@ -2003,6 +2261,10 @@ class FloatingChatUI {
             let finalized = false;
 
             const cleanup = () => {
+                if (this._cancelActiveStream === finishCancelled) {
+                    this._cancelActiveStream = null;
+                }
+                this._isStreaming = false;
                 if (renderer) {
                     renderer.destroy();
                     renderer = null;
@@ -2026,6 +2288,7 @@ class FloatingChatUI {
                 this._notifyRequestFinished();
                 resolve('handled');
             };
+            this._cancelActiveStream = finishCancelled;
 
             const finishInterrupted = () => {
                 if (settled) return;
@@ -2036,7 +2299,7 @@ class FloatingChatUI {
                     return;
                 }
                 this.removeTypingIndicator();
-                this.addMessage('assistant', "âš ï¸ Connection interrupted. Please try again.", selectedModel, true);
+                this.addMessage('assistant', "⚠️ Connection interrupted. Please try again.", selectedModel, true);
                 this._notifyRequestFinished();
                 resolve('handled');
             };
@@ -2046,6 +2309,10 @@ class FloatingChatUI {
             const finalizeAfterDone = () => {
                 if (finalized || !settled || !doneMsg) return;
                 finalized = true;
+                if (this._cancelActiveStream === finishCancelled) {
+                    this._cancelActiveStream = null;
+                }
+                this._isStreaming = false;
                 if (renderer) {
                     renderer.destroy();
                     renderer = null;
@@ -2079,7 +2346,7 @@ class FloatingChatUI {
                         updateLocalGuestCache(response.guestInfo);
                     }
                 } else {
-                    this.addMessage('assistant', "âš ï¸ Error: " + (response?.error || "Unknown error"), selectedModel, true);
+                    this.addMessage('assistant', "⚠️ Error: " + (response?.error || "Unknown error"), selectedModel, true);
                 }
                 this._notifyRequestFinished();
                 resolve('handled');
@@ -2122,8 +2389,10 @@ class FloatingChatUI {
                 if (msg.type === 'delta') {
                     if (this._requestCancelled) return;
                     if (!bubble) {
-                        this.removeTypingIndicator();
+                        this._isStreaming = true;
+                        this.removeTypingIndicator({ keepInFlight: true });
                         bubble = this._createStreamingBubble();
+                        this._updateComposerButton();
                     }
                     sawDelta = true;
                     pendingText += msg.text;
@@ -2158,7 +2427,7 @@ class FloatingChatUI {
                     settled = true;
                     cleanup();
                     this.removeTypingIndicator();
-                    this.addMessage('assistant', "âš ï¸ Error: " + (msg.error || "Unknown error"), selectedModel, true);
+                    this.addMessage('assistant', "⚠️ Error: " + (msg.error || "Unknown error"), selectedModel, true);
                     this._notifyRequestFinished();
                     resolve('handled');
                 }
@@ -2205,11 +2474,13 @@ class FloatingChatUI {
      * Handle send button click
      */
     async handleSend() {
+        if (this.isGeneratingResponse()) return;
         const text = this.input.value.trim();
         if (!text) return;
         this.input.value = "";
         this.input.style.height = 'auto';
         this._requestInFlight = true;
+        this._updateComposerButton();
         WindowManager.broadcastFollowUp(text, this);
     }
 

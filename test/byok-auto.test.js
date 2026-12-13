@@ -159,14 +159,23 @@ test('BYOK Auto prioritizes free/local providers before paid providers and separ
     assert.equal(paidTail[paidTail.length - 1], 'snipask', 'Snip & Ask prepaid balance stays dead last');
 
     const bannerPaid = summarizeByokAutoBanner({ enabledProviders, storage });
+    assert.equal(bannerPaid.hasFreeProviders, true);
     assert.equal(bannerPaid.hasPaidProviders, true);
 
     const bannerFreeOnly = summarizeByokAutoBanner({
         enabledProviders: { ollama: true, groq: true },
         storage: { ollamaHost: 'http://localhost:11434', groqKey: 'gsk_test_123456' }
     });
+    assert.equal(bannerFreeOnly.hasFreeProviders, true);
     assert.equal(bannerFreeOnly.hasPaidProviders, false);
     assert.deepEqual(bannerFreeOnly.providerLabels, ['Ollama (Local)', 'Groq']);
+
+    const bannerSnipAskOnly = summarizeByokAutoBanner({
+        enabledProviders: { groq: false, snipask: true },
+        storage: { snipaskKey: 'sa_test_123456' }
+    });
+    assert.equal(bannerSnipAskOnly.hasFreeProviders, false);
+    assert.equal(bannerSnipAskOnly.hasPaidProviders, true);
 });
 
 test('High-confidence OCR orders text-only models first within a provider before falling back to vision models', () => {

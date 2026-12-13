@@ -1,5 +1,14 @@
 // setupguide.js - Setup Guide page script
 
+// Populate version dynamically from extension manifest
+const setupVersionEl = document.getElementById('setupVersion');
+if (setupVersionEl && typeof chrome !== 'undefined' && chrome?.runtime?.getManifest) {
+    const version = chrome.runtime.getManifest()?.version;
+    if (version) {
+        setupVersionEl.textContent = `v${version}`;
+    }
+}
+
 // Handle chrome:// URL links (extensions/shortcuts)
 document.getElementById('shortcutsLink').addEventListener('click', (e) => {
     e.preventDefault();

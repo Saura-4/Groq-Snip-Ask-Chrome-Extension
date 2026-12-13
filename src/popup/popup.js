@@ -6,6 +6,7 @@ import {
   BYOK_AUTO_MODEL,
   PROVIDER_LABELS,
   DEFAULT_PROVIDERS,
+  SNIPASK_MODELS_CACHE_KEY,
   getDefaultEnabledModels,
   GUEST_MODE_PROVIDERS,
   checkGuestModeStatus,
@@ -13,7 +14,8 @@ import {
   saveCustomModel,
   removeCustomModel,
   toggleCustomModel,
-  getMergedModelsWithCustom
+  getMergedModelsWithCustom,
+  refreshSnipaskModelsCache
 } from '../background/models/models-config.js';
 import { summarizeByokAutoBanner } from '../background/models/byok-auto.js';
 import { OPENAI_COMPATIBLE_PROVIDERS } from '../background/models/provider-registry.js';
@@ -61,6 +63,7 @@ const DEFAULT_MODEL = 'groq:auto';
 const DEFAULT_MODE = 'default';
 const WEBSITE_URL = 'https://sauravchourasia.me';
 const MANAGED_KEYS_PRICING_URL = 'https://sauravchourasia.me/snip-and-ask/#pricing';
+const BYOK_AUTO_WARNING_DISMISSED_KEY = 'byokAutoWarningDismissed';
 
 // --- STATE ---
 let editingModeId = null;
@@ -85,6 +88,9 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   // Load optional remote sponsor slot (renders from 12h cache when available)
   void loadSponsorSlot();
+
+  // Refresh dynamic Snip & Ask Key model catalog in the background if missing or stale (6h TTL)
+  void refreshSnipaskModelsNonBlocking();
 });
 
 // --- GUEST MODE CHECK ---
@@ -185,7 +191,8 @@ async function loadSettings() {
   const result = await chrome.storage.local.get([
     'customModes', 'enabledProviders', 'enabledModels', 'selectedModel', 'selectedMode',
     ...PROVIDER_STORAGE_KEYS, 'customPrompt',
-    'providerHiddenSince', 'hideContextMenu', 'hiddenModels'
+    'providerHiddenSince', 'hideContextMenu', 'hiddenModels',
+    SNIPASK_MODELS_CACHE_KEY, BYOK_AUTO_WARNING_DISMISSED_KEY
   ]);
 
   // Load providers into settings panel
@@ -194,7 +201,8 @@ async function loadSettings() {
   // Load models list in settings
   loadModelsList(
     result.enabledProviders || DEFAULT_PROVIDERS,
-    result.enabledModels || getDefaultEnabledModels()
+    result.enabledModels || getDefaultEnabledModels(),
+    result[SNIPASK_MODELS_CACHE_KEY] || null
   );
 
   // Load models based on enabled providers and configured credentials
@@ -281,10 +289,7 @@ function renderRegistryProviderRows() {
       betaBadge.textContent = 'Beta';
       nameRow.appendChild(betaBadge);
     }
-    const desc = document.createElement('span');
-    desc.className = 'provider-desc';
-    desc.textContent = config.description;
-    details.append(nameRow, desc);
+    details.append(nameRow);
     info.appendChild(details);
 
     if (config.dashboardUrl) {
@@ -348,6 +353,8 @@ async function refreshModelsOnly() {
     'enabledModels',
     'hiddenModels',
     'selectedModel',
+    SNIPASK_MODELS_CACHE_KEY,
+    BYOK_AUTO_WARNING_DISMISSED_KEY,
     ...PROVIDER_STORAGE_KEYS
   ]);
   await loadModels(
@@ -357,6 +364,23 @@ async function refreshModelsOnly() {
     result.selectedModel,
     result
   );
+}
+
+async function refreshSnipaskModelsNonBlocking() {
+  const result = await refreshSnipaskModelsCache();
+  if (!result?.changed) return;
+
+  const settings = await chrome.storage.local.get([
+    'enabledProviders',
+    'enabledModels',
+    SNIPASK_MODELS_CACHE_KEY
+  ]);
+  await loadModelsList(
+    settings.enabledProviders || DEFAULT_PROVIDERS,
+    settings.enabledModels || getDefaultEnabledModels(),
+    settings[SNIPASK_MODELS_CACHE_KEY] || null
+  );
+  await refreshModelsOnly();
 }
 
 function updateByokAutoBanner({
@@ -371,7 +395,7 @@ function updateByokAutoBanner({
   const banner = document.getElementById('byokAutoBanner');
   if (!banner) return;
 
-  if (guestActive || selectedModel !== BYOK_AUTO_MODEL) {
+  if (guestActive || selectedModel !== BYOK_AUTO_MODEL || storage?.[BYOK_AUTO_WARNING_DISMISSED_KEY] === true) {
     banner.classList.add('hidden');
     banner.classList.remove('is-paid');
     return;
@@ -387,17 +411,19 @@ function updateByokAutoBanner({
     storage
   });
 
-  if (chainText) {
-    chainText.textContent = summary.providerLabels.length > 0
-      ? `Auto (BYOK): ${summary.providerLabels.join(' → ')}`
-      : 'Auto (BYOK): Enable a provider with a saved key';
+  if (!summary.hasFreeProviders || !summary.hasPaidProviders) {
+    banner.classList.add('hidden');
+    banner.classList.remove('is-paid');
+    return;
   }
 
-  banner.classList.toggle('is-paid', summary.hasPaidProviders);
+  if (chainText) {
+    chainText.textContent = `Auto (BYOK): ${summary.providerLabels.join(' → ')}`;
+  }
+
+  banner.classList.add('is-paid');
   if (warningText) {
-    warningText.textContent = summary.hasPaidProviders
-      ? 'May fall back to paid keys if earlier models fail.'
-      : "Prioritizes local and free-tier providers (check your key's billing tier).";
+    warningText.textContent = 'May fall back to paid keys if earlier models fail.';
   }
 
   banner.classList.remove('hidden');
@@ -405,10 +431,15 @@ function updateByokAutoBanner({
 
 async function loadModels(enabledProviders, enabledModels, hiddenModels, selectedModel, credentialStorage = null) {
   const modelSelect = document.getElementById('modelSelect');
-  const resolvedStorage = credentialStorage || await chrome.storage.local.get(PROVIDER_STORAGE_KEYS);
+  const resolvedStorage = credentialStorage || await chrome.storage.local.get([
+    ...PROVIDER_STORAGE_KEYS,
+    SNIPASK_MODELS_CACHE_KEY,
+    BYOK_AUTO_WARNING_DISMISSED_KEY
+  ]);
   const providersToShow = getProvidersToShow(enabledProviders, isGuestModeActive, GUEST_MODE_PROVIDERS, resolvedStorage);
   const customSavedModels = await getCustomSavedModels();
-  const mergedModels = getMergedModelsWithCustom(ALL_MODELS, customSavedModels);
+  const snipaskModelsCache = resolvedStorage[SNIPASK_MODELS_CACHE_KEY] || null;
+  const mergedModels = getMergedModelsWithCustom(ALL_MODELS, customSavedModels, snipaskModelsCache);
 
   // Edge case: if leaving guest mode with Auto selected, pick concrete model instead of mixing Guest/BYOK
   if (!isGuestModeActive && selectedModel === 'groq:auto') {
@@ -442,18 +473,22 @@ async function loadModels(enabledProviders, enabledModels, hiddenModels, selecte
   });
 }
 
-async function loadModelsList(enabledProviders, enabledModels) {
+async function loadModelsList(enabledProviders, enabledModels, snipaskModelsCache = undefined) {
   const modelsList = document.getElementById('modelsList');
   if (!modelsList) return;
 
   const openProviders = Array.from(modelsList.querySelectorAll('.model-provider-group[open]'))
     .map((group) => group.dataset.provider);
-  const hiddenStorage = await chrome.storage.local.get(['hiddenModels']);
-  const hiddenModels = hiddenStorage.hiddenModels || {};
+  const storageSlice = await chrome.storage.local.get(['hiddenModels', SNIPASK_MODELS_CACHE_KEY]);
+  const hiddenModels = storageSlice.hiddenModels || {};
+  const resolvedSnipaskCache = snipaskModelsCache !== undefined
+    ? snipaskModelsCache
+    : (storageSlice[SNIPASK_MODELS_CACHE_KEY] || null);
+  const effectiveAllModels = getMergedModelsWithCustom(ALL_MODELS, {}, resolvedSnipaskCache);
   const customSavedModels = await getCustomSavedModels();
   populateModelsList({
     modelsList,
-    allModels: ALL_MODELS,
+    allModels: effectiveAllModels,
     customSavedModels,
     enabledProviders,
     enabledModels,
@@ -465,9 +500,10 @@ async function loadModelsList(enabledProviders, enabledModels) {
   modelsList.querySelectorAll('.model-toggle').forEach(toggle => {
     toggle.addEventListener('change', async (e) => {
       const modelValue = e.target.dataset.model;
-      const result = await chrome.storage.local.get(['enabledModels']);
+      const result = await chrome.storage.local.get(['enabledModels', SNIPASK_MODELS_CACHE_KEY]);
       const nextEnabledModels = result.enabledModels || getDefaultEnabledModels();
-      const modelProvider = Object.entries(ALL_MODELS).find(([, models]) =>
+      const currentAllModels = getMergedModelsWithCustom(ALL_MODELS, {}, result[SNIPASK_MODELS_CACHE_KEY] || null);
+      const modelProvider = Object.entries(currentAllModels).find(([, models]) =>
         models.some((model) => model.value === modelValue)
       )?.[0];
 
@@ -475,7 +511,7 @@ async function loadModelsList(enabledProviders, enabledModels) {
         const customSavedModels = await getCustomSavedModels();
         const hiddenStorage = await chrome.storage.local.get(['hiddenModels']);
         const hiddenModels = hiddenStorage.hiddenModels || {};
-        const remainingRegularModels = (ALL_MODELS[modelProvider] || [])
+        const remainingRegularModels = (currentAllModels[modelProvider] || [])
           .filter((model) => !model.value.endsWith(':custom') && model.value !== modelValue && hiddenModels[model.value] !== true)
           .filter((model) => nextEnabledModels[model.value] !== false)
           .length;
@@ -540,10 +576,11 @@ async function loadModelsList(enabledProviders, enabledModels) {
     btn.addEventListener('click', async (e) => {
       const button = e.currentTarget;
       const provider = button.dataset.provider;
-      const result = await chrome.storage.local.get(['enabledModels', 'hiddenModels']);
+      const result = await chrome.storage.local.get(['enabledModels', 'hiddenModels', SNIPASK_MODELS_CACHE_KEY]);
       const nextEnabledModels = result.enabledModels || getDefaultEnabledModels();
       const nextHiddenModels = { ...(result.hiddenModels || {}) };
-      (ALL_MODELS[provider] || []).forEach((model) => {
+      const currentAllModels = getMergedModelsWithCustom(ALL_MODELS, {}, result[SNIPASK_MODELS_CACHE_KEY] || null);
+      (currentAllModels[provider] || []).forEach((model) => {
         if (!model.value.endsWith(':custom') && nextHiddenModels[model.value] === true) {
           delete nextHiddenModels[model.value];
           nextEnabledModels[model.value] = true;
@@ -807,6 +844,9 @@ function loadApiKeyInputs(enabledProviders, savedValues) {
       }
       if (config.storageKey === 'snipaskKey') {
         updateManagedKeyCallout(Boolean(value));
+        if (value) {
+          void refreshSnipaskModelsNonBlocking();
+        }
       }
 
       await checkGuestStatus();
@@ -1114,6 +1154,15 @@ function setupEventListeners() {
     document.getElementById('settingsPanel')?.classList.add('open');
     document.body.classList.add('settings-open');
     document.querySelector('.tab-btn[data-tab="providers"]')?.click();
+  });
+
+  document.getElementById('dismissByokAutoWarning')?.addEventListener('click', async () => {
+    const banner = document.getElementById('byokAutoBanner');
+    if (banner) {
+      banner.classList.add('hidden');
+      banner.classList.remove('is-paid');
+    }
+    await chrome.storage.local.set({ [BYOK_AUTO_WARNING_DISMISSED_KEY]: true });
   });
 
   // Mode selection

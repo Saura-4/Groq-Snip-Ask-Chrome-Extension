@@ -21,7 +21,7 @@ test('floating-chat-ui.js implements updateCompareButton and guards spawnCompare
 
     assert.match(js, /updateCompareButton\s*\(\)\s*\{/, 'Implements updateCompareButton method');
     assert.match(js, /this\.compareBtn\.disabled\s*=\s*true/, 'Sets compareBtn.disabled = true in guest mode');
-    assert.match(js, /Compare mode requires your own API key \(BYOK\)/, 'Has BYOK tooltip explanation');
+    assert.match(js, /Compare mode requires a Snip & Ask Key or your own API key \(BYOK\)/, 'Has Snip & Ask Key / BYOK tooltip explanation');
     assert.match(js, /this\.updateCompareButton\(\)/, 'Calls updateCompareButton in initModel or window creation');
 });
 
@@ -29,28 +29,28 @@ test('compare.js guards spawnCompareWindowFor against guest mode', () => {
     const js = readFileSync(resolve(root, 'src/content/chat/compare.js'), 'utf8');
 
     assert.match(js, /if\s*\(ui\.isGuestMode\)/, 'Checks ui.isGuestMode in spawnCompareWindowFor');
-    assert.match(js, /Compare mode requires your own API key \(BYOK\)/, 'Shows BYOK error toast in compare.js');
+    assert.match(js, /Compare mode requires a Snip & Ask Key or your own API key \(BYOK\)/, 'Shows Snip & Ask Key / BYOK error toast in compare.js');
 });
 
 test('sidepanel.js guards compareBtn against guest mode', () => {
     const js = readFileSync(resolve(root, 'src/sidepanel/sidepanel.js'), 'utf8');
 
     assert.match(js, /if\s*\(sidePanelUi\.isGuestMode\)/, 'Checks sidePanelUi.isGuestMode in sidepanel compareBtn click');
-    assert.match(js, /Compare mode requires your own API key \(BYOK\)/, 'Shows BYOK error toast in sidepanel');
+    assert.match(js, /Compare mode requires a Snip & Ask Key or your own API key \(BYOK\)/, 'Shows Snip & Ask Key / BYOK error toast in sidepanel');
 });
 
 test('runtime-router.js rejects OPEN_COMPARE_FROM_SIDEPANEL for guest session', () => {
     const js = readFileSync(resolve(root, 'src/background/handlers/runtime-router.js'), 'utf8');
 
     assert.match(js, /request\.session\?\.isGuestMode/, 'Checks request.session?.isGuestMode in runtime router');
-    assert.match(js, /Compare mode requires your own API key \(BYOK\)/, 'Returns BYOK error message');
+    assert.match(js, /Compare mode requires a Snip & Ask Key or your own API key \(BYOK\)/, 'Returns Snip & Ask Key / BYOK error message');
 });
 
 test('content.js rejects OPEN_FLOATING_CHAT_SESSION compare for guest session', () => {
     const js = readFileSync(resolve(root, 'src/content/content.js'), 'utf8');
 
     assert.match(js, /request\.compare\s*&&\s*request\.session\?\.isGuestMode/, 'Checks guest mode for compare requests in content.js');
-    assert.match(js, /Compare mode requires your own API key \(BYOK\)/, 'Returns BYOK error message in content.js');
+    assert.match(js, /Compare mode requires a Snip & Ask Key or your own API key \(BYOK\)/, 'Returns Snip & Ask Key / BYOK error message in content.js');
 });
 
 test('updateCompareButton logic correctly toggles button state on a mock object', () => {
@@ -81,7 +81,7 @@ test('updateCompareButton logic correctly toggles button state on a mock object'
             if (this.isGuestMode) {
                 this.compareBtn.disabled = true;
                 this.compareBtn.classList.add('disabled');
-                this.compareBtn.title = 'Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.';
+                this.compareBtn.title = 'Compare mode requires a Snip & Ask Key or your own API key (BYOK). Add one in API Keys to unlock.';
                 this.compareBtn.setAttribute('aria-disabled', 'true');
             } else {
                 this.compareBtn.disabled = false;

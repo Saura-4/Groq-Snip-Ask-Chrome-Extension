@@ -7,6 +7,7 @@ import {
     BYOK_AUTO_MODEL,
     DEFAULT_PROVIDERS,
     PROVIDER_LABELS,
+    SNIPASK_MODELS_CACHE_KEY,
     getActiveByokProviders,
     getMergedModelsWithCustom
 } from './models-config.js';
@@ -92,7 +93,8 @@ function collectEligibleModelsByProvider({
 }) {
     const mergedEnabledProviders = { ...DEFAULT_PROVIDERS, ...(enabledProviders || {}) };
     const activeProviders = getActiveByokProviders(mergedEnabledProviders, storage);
-    const mergedModels = getMergedModelsWithCustom(ALL_MODELS, customSavedModels || {});
+    const snipaskModelsCache = storage?.[SNIPASK_MODELS_CACHE_KEY] || null;
+    const mergedModels = getMergedModelsWithCustom(ALL_MODELS, customSavedModels || {}, snipaskModelsCache);
     const byProvider = {};
 
     for (const [providerId, models] of Object.entries(mergedModels)) {
@@ -259,6 +261,7 @@ export function summarizeByokAutoBanner({
 
     const orderedProviderIds = [];
     const seen = new Set();
+    let hasFreeProviders = false;
     let hasPaidProviders = false;
     const paidProviderLabels = [];
     const seenPaid = new Set();
@@ -267,6 +270,9 @@ export function summarizeByokAutoBanner({
         if (!seen.has(bucket.provider)) {
             seen.add(bucket.provider);
             orderedProviderIds.push(bucket.provider);
+        }
+        if (!bucket.isPaidBucket) {
+            hasFreeProviders = true;
         }
         if (bucket.isPaidBucket && !seenPaid.has(bucket.provider)) {
             seenPaid.add(bucket.provider);
@@ -279,6 +285,7 @@ export function summarizeByokAutoBanner({
     return {
         orderedProviderIds,
         providerLabels,
+        hasFreeProviders,
         hasPaidProviders,
         paidProviderLabels
     };

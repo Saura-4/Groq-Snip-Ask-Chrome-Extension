@@ -53,8 +53,35 @@ const MODEL_CONTEXT_BUDGETS = [
     { pattern: 'muse-wonder', contextWindow: 1048576, maxOutputTokens: 32768 },
     { pattern: 'moonshot:', contextWindow: 262144, maxOutputTokens: 32768 },
     { pattern: 'meta:', contextWindow: 1048576, maxOutputTokens: 32768 },
-    { pattern: 'zai:', contextWindow: 1048576, maxOutputTokens: 32768 }
+    { pattern: 'zai:', contextWindow: 1048576, maxOutputTokens: 32768 },
+    { pattern: 'snipask:', contextWindow: 128000, maxOutputTokens: 32768 }
 ];
+
+const dynamicSnipaskBudgets = new Map();
+
+function buildBudgetForContextWindow(contextWindow) {
+    const normalized = Number.isFinite(Number(contextWindow)) && Number(contextWindow) > 0
+        ? Math.floor(Number(contextWindow))
+        : 128000;
+    return {
+        contextWindow: normalized,
+        maxOutputTokens: normalized >= 262144 ? 65536 : 32768
+    };
+}
+
+function setDynamicSnipaskModels(cacheOrModels) {
+    dynamicSnipaskBudgets.clear();
+    const list = Array.isArray(cacheOrModels)
+        ? cacheOrModels
+        : (Array.isArray(cacheOrModels?.models) ? cacheOrModels.models : []);
+
+    for (const entry of list) {
+        if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) continue;
+        const bareId = entry.id.trim().replace(/^snipask:/i, '').toLowerCase();
+        if (!bareId) continue;
+        dynamicSnipaskBudgets.set(`snipask:${bareId}`, buildBudgetForContextWindow(entry.contextWindow));
+    }
+}
 
 function getBaseMaxTokensForMode(mode) {
     if (mode === 'short') return 150;
@@ -62,7 +89,7 @@ function getBaseMaxTokensForMode(mode) {
     return 1024;
 }
 
-function getModelBudget(modelID) {
+function getModelBudget(modelID, snipaskModelsCache = null) {
     if (!modelID || typeof modelID !== 'string') {
         return {
             contextWindow: DEFAULT_CONTEXT_WINDOW_TOKENS,
@@ -71,6 +98,24 @@ function getModelBudget(modelID) {
     }
 
     const lowerModel = modelID.toLowerCase();
+    if (lowerModel.startsWith('snipask:')) {
+        const bareLower = lowerModel.slice('snipask:'.length);
+        const explicitList = Array.isArray(snipaskModelsCache)
+            ? snipaskModelsCache
+            : (Array.isArray(snipaskModelsCache?.models) ? snipaskModelsCache.models : null);
+        if (explicitList) {
+            const explicitMatch = explicitList.find(
+                (entry) => entry && typeof entry.id === 'string' && entry.id.trim().replace(/^snipask:/i, '').toLowerCase() === bareLower
+            );
+            if (explicitMatch) {
+                return buildBudgetForContextWindow(explicitMatch.contextWindow);
+            }
+        }
+        if (dynamicSnipaskBudgets.has(lowerModel)) {
+            return dynamicSnipaskBudgets.get(lowerModel);
+        }
+    }
+
     const match = MODEL_CONTEXT_BUDGETS.find(({ pattern }) => lowerModel.includes(pattern));
     return match
         ? { contextWindow: match.contextWindow, maxOutputTokens: match.maxOutputTokens }
@@ -292,5 +337,6 @@ export {
     getModelBudget,
     getRequestBudget,
     getSafeLimit,
-    optimizeMessageHistory
+    optimizeMessageHistory,
+    setDynamicSnipaskModels
 };

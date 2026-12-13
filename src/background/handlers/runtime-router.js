@@ -1,5 +1,5 @@
 import { cancelTrackedRequest, createTrackedAbortController, removeTrackedController } from '../core/abort-registry.js';
-import { CONTENT_SCRIPT_FILES } from '../core/content-script-files.js';
+import { CONTENT_SCRIPT_FILES, isRestrictedPage } from '../core/content-script-files.js';
 import { getCachedOcrResult, setCachedOcrResult } from '../core/ocr-cache.js';
 import { getSafeReportPreview, submitErrorReport } from '../core/error-reporter.js';
 import {
@@ -107,6 +107,20 @@ async function getTabForSession(session = null, fallbackTab = null) {
     }
 
     return getActiveTab();
+}
+
+function isInjectableTabUrl(url) {
+    if (typeof url !== 'string' || !url) return false;
+    if (isRestrictedPage(url)) return false;
+    return url.startsWith('http://') || url.startsWith('https://') || url.startsWith('file://');
+}
+
+async function resolvePopoutTargetTab(session = null) {
+    const activeTab = await getActiveTab();
+    if (activeTab?.id && isInjectableTabUrl(activeTab.url)) {
+        return activeTab;
+    }
+    return getTabForSession(session, activeTab);
 }
 
 async function ensureActiveTabContentScript(tabId) {
@@ -524,7 +538,8 @@ export function createRuntimeMessageListener() {
                 let targetTab = null;
                 let popoutSession = request.session || {};
                 try {
-                    targetTab = await getTabForSession(request.session);
+                    const sourceTabId = request.session?.activeTabId || null;
+                    targetTab = await resolvePopoutTargetTab(request.session);
                     popoutSession = {
                         ...popoutSession,
                         activeTabId: targetTab?.id || popoutSession.activeTabId || null,
@@ -537,6 +552,13 @@ export function createRuntimeMessageListener() {
                         sidePanelPresence: null
                     });
                     const closePromise = closeSidePanelForTab(targetTab);
+                    if (sourceTabId && sourceTabId !== targetTab?.id && chrome.sidePanel?.setOptions) {
+                        void chrome.sidePanel.setOptions({
+                            tabId: sourceTabId,
+                            path: SIDE_PANEL_PATH,
+                            enabled: false
+                        }).catch(() => {});
+                    }
                     await openFloatingPopupSession(popoutSession, false, targetTab);
                     await closePromise;
                     sendResponse({ success: true });
@@ -560,7 +582,7 @@ export function createRuntimeMessageListener() {
 
         if (request.action === 'OPEN_COMPARE_FROM_SIDEPANEL') {
             if (request.session?.isGuestMode) {
-                sendResponse({ success: false, error: 'Compare mode requires your own API key (BYOK).' });
+                sendResponse({ success: false, error: 'Compare mode requires a Snip & Ask Key or your own API key (BYOK). Add one in API Keys to unlock.' });
                 return true;
             }
             openFloatingPopupSession(request.session, true, null, request.sourceModel || null)

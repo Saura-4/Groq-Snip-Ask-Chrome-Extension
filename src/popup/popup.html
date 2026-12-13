@@ -84,6 +84,7 @@
     </div>
 
     <div id="byokAutoBanner" class="byok-auto-banner hidden" role="status" aria-live="polite">
+      <button type="button" id="dismissByokAutoWarning" class="byok-auto-dismiss-btn" aria-label="Dismiss warning" title="Dismiss warning">&times;</button>
       <div class="byok-auto-chain" id="byokAutoChainText"></div>
       <div class="byok-auto-warning-row" id="byokAutoWarningRow">
         <span class="byok-auto-warning-text" id="byokAutoWarningText"></span>
@@ -201,9 +202,11 @@
       <span id="versionDisplay" class="footer-version-text">v--</span>
       <div class="footer-icons">
         <button type="button" id="supportBtn" class="icon-btn ghost-icon-btn" title="Support the Project" aria-label="Support the Project">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
-            stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M3 8h14v1.5h1.5a3.25 3.25 0 0 1 0 6.5H17a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8Zm14 6h1.5a1.25 1.25 0 0 0 0-2.5H17V14Z" fill-rule="evenodd" />
+            <rect x="5.5" y="2.5" width="1.8" height="3.5" rx="0.9" />
+            <rect x="9.1" y="2.5" width="1.8" height="3.5" rx="0.9" />
+            <rect x="12.7" y="2.5" width="1.8" height="3.5" rx="0.9" />
           </svg>
         </button>
         <a href="#" id="open-welcome" class="icon-btn ghost-icon-btn" title="Setup Guide" aria-label="Setup Guide">
@@ -306,7 +309,6 @@
           </span>
           <div class="provider-details">
             <span class="provider-name">Groq</span>
-            <span class="provider-desc">Fast inference</span>
           </div>
           <a href="#" class="provider-dashboard-link" data-url="https://console.groq.com" title="View dashboard">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -327,7 +329,6 @@
           </span>
           <div class="provider-details">
             <span class="provider-name">Gemini</span>
-            <span class="provider-desc">Multimodal AI</span>
           </div>
           <a href="#" class="provider-dashboard-link" data-url="https://aistudio.google.com/apikey"
             title="View API keys">
@@ -353,7 +354,6 @@
               <span class="provider-name">OpenAI</span>
               <span class="provider-beta-badge">Beta</span>
             </span>
-            <span class="provider-desc">GPT models</span>
           </div>
           <a href="#" class="provider-dashboard-link" data-url="https://platform.openai.com/api-keys" title="View API keys">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -377,7 +377,6 @@
               <span class="provider-name">OpenRouter</span>
               <span class="provider-beta-badge">Beta</span>
             </span>
-            <span class="provider-desc">Multiple models</span>
           </div>
           <a href="#" class="provider-dashboard-link" data-url="https://openrouter.ai/activity" title="View activity">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -398,7 +397,6 @@
           </span>
           <div class="provider-details">
             <span class="provider-name">Ollama (Local)</span>
-            <span class="provider-desc">Privacy-first</span>
           </div>
         </div>
         <label class="toggle">

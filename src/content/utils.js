@@ -30,7 +30,7 @@ const DOMPURIFY_CONFIG = {
     'a', 'button', 'svg', 'rect', 'path', 'line', 'polyline', 'circle'
   ],
   ALLOWED_ATTR: [
-    'style', 'class', 'id', 'href', 'target', 'rel', 'title',
+    'style', 'class', 'id', 'href', 'target', 'rel', 'title', 'align', 'start', 'type',
     'width', 'height', 'viewBox', 'fill', 'stroke', 'stroke-width',
     'stroke-linecap', 'stroke-linejoin', 'd', 'x', 'y', 'rx', 'ry',
     'x1', 'y1', 'x2', 'y2', 'points', 'cx', 'cy', 'r'
@@ -51,278 +51,199 @@ function sanitizeHtml(html) {
   if (typeof DOMPurify !== 'undefined' && DOMPurify.sanitize) {
     return DOMPurify.sanitize(html, DOMPURIFY_CONFIG);
   }
-  // parseMarkdown already escapes untrusted input before generating our own
-  // limited HTML wrappers, so DOMPurify is optional enhancement here.
   return html;
 }
 
-function parseMarkdown(text) {
-  if (!text) return "";
-  const codeBlocks = [];
+const CODE_COPY_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+const CODE_COPIED_ICON_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
 
-  // Unique token per parse prevents placeholder collision attacks
-  const uniqueToken = crypto.randomUUID();
-  const placeholderPrefix = `\x00CB_${uniqueToken}_`;
+const HASH_COMMENT_LANGS = new Set([
+  'py', 'python', 'sh', 'bash', 'zsh', 'shell', 'yaml', 'yml',
+  'toml', 'rb', 'ruby', 'r', 'pl', 'perl', 'dockerfile', 'makefile', 'conf', 'ini'
+]);
 
-  // --- STEP 1: Extract fenced code blocks into placeholders ---
-  // This prevents their internal content from being affected by other parsing.
-  // Regex supports both:
-  //   ```lang\ncode\n``` (multiline with newline after fence)
-  //   ```lang code``` (single-line without newline)
-  text = text.replace(/```(\w+)?[ \t]*\n?([\s\S]*?)```/g, (match, lang, code) => {
-    const language = sanitizeLanguage(lang);
-    const blockHtml = `
-      <div class="code-block-wrapper" style="background: #0d0d0d; border: 1px solid #333; border-radius: 8px; overflow: hidden; margin: 10px 0; font-family: 'JetBrains Mono', monospace;">
-        <div class="code-header" style="display: flex; justify-content: space-between; align-items: center; background: #1a1a1a; padding: 6px 12px; border-bottom: 1px solid #333;">
-            <span class="lang-label" style="font-size: 10px; color: #666; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;">${language}</span>
-            <button class="copy-btn" style="background: transparent; border: none; color: #888; font-size: 11px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                Copy
-            </button>
-        </div>
-        <pre><code class="language-${language}" style="display: block; padding: 12px; overflow-x: auto; color: #ccc; font-size: 12px; margin: 0;">${escapeHtml(code.trim())}</code></pre>
-      </div>`;
+const CODE_KEYWORDS_PATTERN = [
+  'const', 'let', 'var', 'function', 'return', 'if', 'else', 'elif', 'for', 'while',
+  'do', 'switch', 'case', 'break', 'continue', 'default', 'try', 'catch', 'finally',
+  'throw', 'new', 'class', 'extends', 'super', 'import', 'export', 'from', 'as',
+  'async', 'await', 'yield', 'typeof', 'instanceof', 'in', 'of', 'delete', 'void',
+  'this', 'true', 'false', 'null', 'undefined', 'def', 'pass', 'lambda', 'with',
+  'None', 'True', 'False', 'and', 'or', 'not', 'is', 'fn', 'pub', 'mut', 'impl',
+  'struct', 'enum', 'trait', 'match', 'use', 'mod', 'crate', 'go', 'func', 'defer',
+  'chan', 'select', 'package', 'type', 'interface', 'map', 'range', 'int', 'float',
+  'str', 'bool', 'public', 'private', 'protected', 'static', 'final', 'abstract',
+  'override', 'SELECT', 'FROM', 'WHERE', 'INSERT', 'INTO', 'VALUES', 'UPDATE',
+  'SET', 'DELETE', 'CREATE', 'TABLE', 'JOIN', 'ON', 'GROUP', 'BY', 'ORDER', 'LIMIT'
+].join('|');
 
-    codeBlocks.push(blockHtml);
-    return `${placeholderPrefix}${codeBlocks.length - 1}\x00`;
-  });
+/**
+ * Lightweight zero-dependency regex syntax highlighter.
+ * Single-pass tokenizer that escapes every slice to guarantee XSS safety.
+ */
+function highlightCode(code, lang) {
+  if (!code) return '';
+  const lowerLang = (lang || '').toLowerCase();
+  const hashComment = HASH_COMMENT_LANGS.has(lowerLang)
+    ? '|#[^\\n]*'
+    : '|(?:^|\\s)#(?![0-9a-fA-F]{3,8}\\b)[^\\n]*';
 
-  // Handle unclosed code fences (message ends with ``` but no closing)
-  text = text.replace(/```(\w+)?[ \t]*\n?([\s\S]*)$/g, (match, lang, code) => {
-    // Only match if there's actual code content (not just the fence at the end)
-    if (!code || code.trim().length === 0) return match;
-    const language = sanitizeLanguage(lang);
-    const blockHtml = `
-      <div class="code-block-wrapper" style="background: #0d0d0d; border: 1px solid #333; border-radius: 8px; overflow: hidden; margin: 10px 0; font-family: 'JetBrains Mono', monospace;">
-        <div class="code-header" style="display: flex; justify-content: space-between; align-items: center; background: #1a1a1a; padding: 6px 12px; border-bottom: 1px solid #333;">
-            <span class="lang-label" style="font-size: 10px; color: #666; font-weight: 700; letter-spacing: 0.5px; text-transform: uppercase;">${language}</span>
-            <button class="copy-btn" style="background: transparent; border: none; color: #888; font-size: 11px; cursor: pointer; display: flex; align-items: center; gap: 4px;">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
-                Copy
-            </button>
-        </div>
-        <pre><code class="language-${language}" style="display: block; padding: 12px; overflow-x: auto; color: #ccc; font-size: 12px; margin: 0;">${escapeHtml(code.trim())}</code></pre>
-      </div>`;
-    codeBlocks.push(blockHtml);
-    return `${placeholderPrefix}${codeBlocks.length - 1}\x00`;
-  });
+  const tokenRegex = new RegExp(
+    `(\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/${hashComment})` + // 1: comments
+    `|("(?:\\\\.|[^"\\\\])*"|'(?:\\\\.|[^'\\\\])*'|\`(?:\\\\.|[^\`\\\\])*\`)` + // 2: strings
+    `|\\b(${CODE_KEYWORDS_PATTERN})\\b` + // 3: keywords
+    `|\\b([A-Za-z_$][\\w$]*)(?=\\s*\\()` + // 4: function calls
+    `|\\b(0x[0-9a-fA-F]+|0b[01]+|\\d+(?:\\.\\d+)?)\\b`, // 5: numbers
+    'g'
+  );
 
-  // --- STEP 1b: Extract LaTeX math into placeholders ---
-  // Handles \[...\], $$...$$, \(...\), and $...$
-  const mathBlocks = [];
-  const mathPlaceholderPrefix = `\x00MATH_${uniqueToken}_`;
-
-  // Helper to render math (uses KaTeX if available, otherwise styled display)
-  const renderMath = (mathContent, isBlock) => {
-    // Try KaTeX if available (loaded globally)
-    if (typeof katex !== 'undefined') {
-      try {
-        return katex.renderToString(mathContent, {
-          displayMode: isBlock,
-          throwOnError: false,
-          strict: false,
-          output: 'html'
-        });
-      } catch (e) {
-        // Fall through to styled fallback
+  let out = '';
+  let lastIndex = 0;
+  let match;
+  while ((match = tokenRegex.exec(code)) !== null) {
+    if (match.index > lastIndex) {
+      out += escapeHtml(code.slice(lastIndex, match.index));
+    }
+    const [full, cmt, str, kw, fn, num] = match;
+    if (cmt) {
+      // Preserve leading whitespace if matched by (^|\s)#...
+      const hashIdx = cmt.indexOf('#');
+      if (hashIdx > 0 && cmt[0] !== '/') {
+        out += escapeHtml(cmt.slice(0, hashIdx));
+        out += `<span class="sa-tok-cmt">${escapeHtml(cmt.slice(hashIdx))}</span>`;
+      } else {
+        out += `<span class="sa-tok-cmt">${escapeHtml(cmt)}</span>`;
       }
-    }
-
-    // Styled fallback - display math in a monospace container
-    const escapedMath = escapeHtml(mathContent);
-    if (isBlock) {
-      return `<div class="math-block" style="background: rgba(139, 92, 246, 0.1); border: 1px solid rgba(139, 92, 246, 0.3); border-radius: 6px; padding: 12px 16px; margin: 10px 0; font-family: 'JetBrains Mono', 'Cambria Math', serif; color: #c4b5fd; overflow-x: auto; text-align: center;">
-        <span style="font-size: 10px; color: #8b5cf6; display: block; margin-bottom: 6px; text-transform: uppercase; letter-spacing: 0.5px;">Math</span>
-        ${escapedMath}
-      </div>`;
+    } else if (str) {
+      out += `<span class="sa-tok-str">${escapeHtml(str)}</span>`;
+    } else if (kw) {
+      out += `<span class="sa-tok-kw">${escapeHtml(kw)}</span>`;
+    } else if (fn) {
+      out += `<span class="sa-tok-fn">${escapeHtml(fn)}</span>`;
+    } else if (num) {
+      out += `<span class="sa-tok-num">${escapeHtml(num)}</span>`;
     } else {
-      return `<code class="math-inline" style="background: rgba(139, 92, 246, 0.15); padding: 2px 6px; border-radius: 4px; color: #c4b5fd; font-family: 'JetBrains Mono', 'Cambria Math', serif; font-size: 0.95em; border: 1px solid rgba(139, 92, 246, 0.2);">${escapedMath}</code>`;
+      out += escapeHtml(full);
     }
+    lastIndex = tokenRegex.lastIndex;
+  }
+
+  if (lastIndex < code.length) {
+    out += escapeHtml(code.slice(lastIndex));
+  }
+  return out;
+}
+
+function buildCodeBlockHtml(codeText, lang) {
+  const language = sanitizeLanguage(lang);
+  const cleanCode = (codeText || '').replace(/\r?\n$/, '');
+  const highlighted = highlightCode(cleanCode, language);
+  return `<div class="code-block-wrapper"><div class="code-header"><span class="lang-label">${language}</span><button type="button" class="copy-btn">${CODE_COPY_ICON_SVG} Copy</button></div><pre><code class="language-${language}">${highlighted}</code></pre></div>`;
+}
+
+function renderLatexMath(mathContent, isBlock) {
+  if (typeof katex !== 'undefined') {
+    try {
+      return katex.renderToString(mathContent, {
+        displayMode: isBlock,
+        throwOnError: false,
+        strict: false,
+        output: 'html'
+      });
+    } catch {
+      // Fall through to styled fallback
+    }
+  }
+
+  const escapedMath = escapeHtml(mathContent);
+  if (isBlock) {
+    return `<div class="math-block"><span class="math-label">Math</span>${escapedMath}</div>`;
+  }
+  return `<code class="math-inline">${escapedMath}</code>`;
+}
+
+function getMarkedApi() {
+  if (typeof marked === 'undefined') return null;
+  if (typeof marked.parse === 'function' && marked.Renderer) return marked;
+  if (marked.marked && typeof marked.marked.parse === 'function') return marked.marked;
+  return null;
+}
+
+function parseMarkdownFallback(text) {
+  let out = escapeHtml(text || '');
+  out = out.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  out = out.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+  out = out.replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br>');
+  return `<p>${out}</p>`;
+}
+
+function parseMarkdown(text) {
+  if (!text) return '';
+
+  const tokenHex = crypto.randomUUID().replace(/-/g, '').slice(0, 12);
+  const codeSpans = [];
+  const mathItems = [];
+
+  const maskCode = (raw) => {
+    const idx = codeSpans.length;
+    codeSpans.push(raw);
+    return `SACODE${tokenHex}X${idx}X`;
   };
 
-  // Block math: \[...\]
-  text = text.replace(/\\\[([\s\S]*?)\\\]/g, (match, math) => {
-    const mathHtml = renderMath(math.trim(), true);
-    mathBlocks.push(mathHtml);
-    return `${mathPlaceholderPrefix}${mathBlocks.length - 1}\x00`;
+  // Mask fenced and inline code temporarily so math extraction skips code blocks
+  let working = String(text).replace(/(^|\n)(```|~~~)[^\n]*\n[\s\S]*?(?:\n\2[ \t]*(?=\n|$)|$)/g, (m, lead) => {
+    return lead + maskCode(m.slice(lead.length));
+  });
+  working = working.replace(/(`+)([^`]|[\s\S]*?[^`])\1/g, (m) => maskCode(m));
+
+  const addMath = (mathContent, isBlock) => {
+    const idx = mathItems.length;
+    mathItems.push({ html: renderLatexMath(mathContent, isBlock), isBlock });
+    return `${isBlock ? 'SAMATHBLK' : 'SAMATHINL'}${tokenHex}X${idx}X`;
+  };
+
+  // Extract LaTeX math (block first, then inline)
+  working = working.replace(/\\\[([\s\S]*?)\\\]/g, (_m, math) => addMath(math.trim(), true));
+  working = working.replace(/\$\$([\s\S]*?)\$\$/g, (_m, math) => addMath(math.trim(), true));
+  working = working.replace(/\\\(([\s\S]*?)\\\)/g, (_m, math) => addMath(math.trim(), false));
+  working = working.replace(/(?<!\d)\$([^$\n]+?)\$(?!\d)/g, (m, math) => {
+    if (/^[\d,.\s]+$/.test(math.trim())) return m;
+    return addMath(math.trim(), false);
   });
 
-  // Block math: $$...$$
-  text = text.replace(/\$\$([\s\S]*?)\$\$/g, (match, math) => {
-    const mathHtml = renderMath(math.trim(), true);
-    mathBlocks.push(mathHtml);
-    return `${mathPlaceholderPrefix}${mathBlocks.length - 1}\x00`;
-  });
+  // Restore raw code fences/spans so marked parses them natively
+  const codeRestoreRegex = new RegExp(`SACODE${tokenHex}X(\\d+)X`, 'g');
+  working = working.replace(codeRestoreRegex, (_m, idx) => codeSpans[Number(idx)] ?? '');
 
-  // Inline math: \(...\)
-  text = text.replace(/\\\(([\s\S]*?)\\\)/g, (match, math) => {
-    const mathHtml = renderMath(math.trim(), false);
-    mathBlocks.push(mathHtml);
-    return `${mathPlaceholderPrefix}${mathBlocks.length - 1}\x00`;
-  });
-
-  // Inline math: $...$ (be careful not to match currency like $100)
-  // Only match if not preceded by a digit or followed by a digit
-  text = text.replace(/(?<!\d)\$([^\$\n]+?)\$(?!\d)/g, (match, math) => {
-    // Skip if it looks like currency (just numbers with optional commas/decimals)
-    if (/^[\d,.\s]+$/.test(math.trim())) return match;
-    const mathHtml = renderMath(math.trim(), false);
-    mathBlocks.push(mathHtml);
-    return `${mathPlaceholderPrefix}${mathBlocks.length - 1}\x00`;
-  });
-
-  // --- STEP 2: Escape HTML in the remaining text (excluding placeholders) ---
-  // This is done BEFORE any other markdown parsing to prevent XSS.
-  const escapedMathPrefix = mathPlaceholderPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const placeholderRegex = new RegExp(`(${placeholderPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\d+\\x00)|(${escapedMathPrefix}\\d+\\x00)|([\\s\\S]+?)(?=${placeholderPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}|${escapedMathPrefix}|$)`, 'g');
-  text = text.replace(placeholderRegex, (match, codeBlock, mathBlock, normalText) => {
-    if (codeBlock || mathBlock) return match;
-    return escapeHtml(normalText || '');
-  });
-
-  // --- STEP 3: Convert inline backticks to <code> tags ---
-  // This happens AFTER escaping, so the HTML we generate here won't be escaped.
-  // We match the escaped backticks: &#039; is the escaped single quote. Backticks are not escaped by escapeHtml.
-  text = text.replace(/`([^`]+)`/g, (match, code) => {
-    return `<code style="background: rgba(255,255,255,0.08); padding: 2px 6px; border-radius: 4px; color: #fbbf24; font-family: 'JetBrains Mono', monospace; font-size: 0.9em; border: 1px solid rgba(255,255,255,0.06);">${code}</code>`;
-  });
-
-  // Highlight the "Answer" label specifically
-  text = text.replace(/\*\*Answer:\*\*/g, '<span style="display: inline-flex; align-items: center; gap: 6px; color: #4ade80; font-weight: 600; font-size: 1.05em;"><span style="background: #22543d; padding: 2px 6px; border-radius: 4px;">✓</span> Answer:</span>');
-
-  // --- STEP 4: Markdown Tables ---
-  // Note: Pipes `|` are not escaped by escapeHtml(); they remain literal.
-  const tableRegex = /^\|(.+)\|\n\|([-:| ]+)\|\n((?:\|.*\|\n?)*)/gm;
-
-  text = text.replace(tableRegex, (match, headerRow, separatorRow, bodyRows) => {
-    const headers = headerRow.split('|').filter(cell => cell.trim() !== '').map(cell => cell.trim());
-    const alignMap = separatorRow.split('|').filter(cell => cell.trim() !== '').map(cell => {
-      const trimmed = cell.trim();
-      if (trimmed.startsWith(':') && trimmed.endsWith(':')) return 'center';
-      if (trimmed.endsWith(':')) return 'right';
-      return 'left';
-    });
-
-    const rows = bodyRows.trim().split('\n').map(row =>
-      row.split('|').filter(cell => cell.trim() !== '').map(cell => cell.trim())
-    );
-
-    let tableHtml = '<div class="table-container" style="overflow-x: auto; border-radius: 8px; border: 1px solid #333; background: #111; margin: 10px 0;"><table style="width: 100%; border-collapse: collapse; font-size: 13px; text-align: left;"><thead><tr>';
-
-    headers.forEach((header, i) => {
-      tableHtml += `<th style="background: #1f1f1f; padding: 10px 12px; color: #aaa; font-weight: 600; border-bottom: 1px solid #333; text-align: ${alignMap[i] || 'left'};">${header}</th>`;
-    });
-
-    tableHtml += '</tr></thead><tbody>';
-
-    rows.forEach(row => {
-      tableHtml += '<tr>';
-      row.forEach((cell, i) => {
-        tableHtml += `<td style="padding: 10px 12px; border-bottom: 1px solid #222; color: #ddd; text-align: ${alignMap[i] || 'left'};">${cell}</td>`;
-      });
-      tableHtml += '</tr>';
-    });
-
-    tableHtml += '</tbody></table></div>';
-    return tableHtml;
-  });
-
-
-  // Build restoration regex for this specific parse session
-  const restoreRegex = new RegExp(`${placeholderPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)\x00`, 'g');
-  const mathRestoreRegex = new RegExp(`${mathPlaceholderPrefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\d+)\x00`, 'g');
-
-  // Parse standard Markdown syntax
-  text = text
-    // Headers with improved styling
-    .replace(/^#### (.*$)/gim, '<h4 style="margin: 14px 0 8px 0; color: #94a3b8; font-size: 13px; font-weight: 600; letter-spacing: 0.3px;">$1</h4>')
-    .replace(/^### (.*$)/gim, '<h3 style="margin: 16px 0 10px 0; color: #e2e8f0; font-size: 14px; font-weight: 600;">$1</h3>')
-    .replace(/^## (.*$)/gim, '<h2 style="margin: 20px 0 12px 0; color: #f8fafc; font-size: 16px; font-weight: 700; border-bottom: 1px solid rgba(255,255,255,0.1); padding-bottom: 8px;">$1</h2>')
-    .replace(/^# (.*$)/gim, '<h1 style="margin: 22px 0 14px 0; color: #f8fafc; font-size: 18px; font-weight: 700; border-bottom: 2px solid #f55036; padding-bottom: 8px;">$1</h1>')
-    // Horizontal rules
-    .replace(/^---$/gim, '<hr style="border: none; height: 1px; background: linear-gradient(90deg, transparent, #444, transparent); margin: 16px 0;">')
-    .replace(/^\*\*\*$/gim, '<hr style="border: none; height: 1px; background: linear-gradient(90deg, transparent, #444, transparent); margin: 16px 0;">')
-    // Blockquotes with improved styling (look for &gt; which is escaped >)
-    .replace(/^&gt;\s?(.*)$/gim, '<blockquote style="border-left: 3px solid #f55036; margin: 12px 0; padding: 8px 16px; color: #a1a1aa; background: linear-gradient(90deg, rgba(245, 80, 54, 0.08), transparent); border-radius: 0 6px 6px 0; font-style: italic;">$1</blockquote>')
-    // Strikethrough
-    .replace(/~~(.*?)~~/gim, '<del style="color: #71717a; text-decoration: line-through;">$1</del>')
-    // Links (after HTML escaping, so we look for escaped URLs)
-    .replace(/\[(.*?)\]\((https?:\/\/[^\s)]+)\)/gim, '<a href="$2" target="_blank" rel="noopener" style="color: #60a5fa; text-decoration: none; border-bottom: 1px dotted #60a5fa;">$1</a>')
-    // Bold with accent color
-    .replace(/\*\*(.*?)\*\*/gim, '<strong style="color: #f0f0f0; font-weight: 600;">$1</strong>')
-    // Italic
-    .replace(/\*(.*?)\*/gim, '<em style="color: #d4d4d8;">$1</em>');
-
-  // Process lists with improved bullet styling
-  const lines = text.split('\n');
-  let inList = false;
-  let listType = null;
-  const processedLines = [];
-
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    // Skip if line already part of a table or code block placeholder
-    if (line.includes(placeholderPrefix) || line.includes('class="table-container"')) {
-      processedLines.push(line);
-      continue;
-    }
-
-    // Match list items (after escaping, * is still *)
-    const ulMatch = line.match(/^[\*\-\+]\s+(.*)$/);
-    const olMatch = line.match(/^\d+\.\s+(.*)$/);
-
-    if (ulMatch) {
-      if (!inList || listType !== 'ul') {
-        if (inList) processedLines.push(listType === 'ul' ? '</ul>' : '</ol>');
-        processedLines.push('<ul style="margin: 10px 0; padding-left: 8px; list-style: none;">');
-        inList = true;
-        listType = 'ul';
+  let renderedHtml = '';
+  const markedApi = getMarkedApi();
+  if (markedApi) {
+    const renderer = new markedApi.Renderer();
+    renderer.code = ({ text: codeText, lang }) => buildCodeBlockHtml(codeText, lang);
+    renderer.table = function (token) {
+      return `<div class="table-container">${markedApi.Renderer.prototype.table.call(this, token)}</div>`;
+    };
+    renderer.link = function (token) {
+      const href = typeof token?.href === 'string' ? token.href.trim() : '';
+      if (!/^(https?:\/\/|mailto:)/i.test(href)) {
+        return token?.tokens ? this.parser.parseInline(token.tokens) : escapeHtml(token?.text || href);
       }
-      processedLines.push(`<li style="margin: 6px 0; padding-left: 20px; position: relative; color: #e4e4e7; line-height: 1.6;"><span style="position: absolute; left: 0; color: #f55036; font-weight: bold;">•</span>${ulMatch[1]}</li>`);
-    } else if (olMatch) {
-      if (!inList || listType !== 'ol') {
-        if (inList) processedLines.push(listType === 'ul' ? '</ul>' : '</ol>');
-        processedLines.push('<ol style="margin: 10px 0; padding-left: 8px; list-style: none; counter-reset: item;">');
-        inList = true;
-        listType = 'ol';
-      }
-      processedLines.push(`<li style="margin: 6px 0; padding-left: 24px; position: relative; color: #e4e4e7; line-height: 1.6; counter-increment: item;"><span style="position: absolute; left: 0; color: #f55036; font-weight: 600; font-size: 0.9em;"></span>${olMatch[1]}</li>`);
-    } else {
-      if (inList) {
-        processedLines.push(listType === 'ul' ? '</ul>' : '</ol>');
-        inList = false;
-        listType = null;
-      }
-      processedLines.push(line);
-    }
+      const linkHtml = markedApi.Renderer.prototype.link.call(this, token);
+      return linkHtml.replace(/^<a /, '<a target="_blank" rel="noopener noreferrer" ');
+    };
+    renderedHtml = markedApi.parse(working, { gfm: true, breaks: true, renderer });
+  } else {
+    renderedHtml = parseMarkdownFallback(working);
   }
 
-  if (inList) {
-    processedLines.push(listType === 'ul' ? '</ul>' : '</ol>');
-  }
+  // Unwrap <p> around standalone block math tokens before restoring HTML
+  const blockMathWrapRegex = new RegExp(`<p>\\s*(SAMATHBLK${tokenHex}X\\d+X)\\s*</p>`, 'g');
+  renderedHtml = renderedHtml.replace(blockMathWrapRegex, '$1');
 
-  text = processedLines.join('\n');
+  const mathRestoreRegex = new RegExp(`SAMATH(?:BLK|INL)${tokenHex}X(\\d+)X`, 'g');
+  renderedHtml = renderedHtml.replace(mathRestoreRegex, (_m, idx) => mathItems[Number(idx)]?.html ?? '');
 
-  // Convert newlines to breaks
-  text = text.replace(/\n\n+/g, (match) => {
-    return '</p><p style="margin: 12px 0;">';
-  });
-  text = text.replace(/\n/g, '<br>');
-
-  // Clean up breaks around block elements
-  text = text.replace(/<br>(<\/?(?:ul|ol|li|h[1-6]|blockquote|pre|hr|p|div|table|thead|tbody|tr|th|td))/gi, '$1');
-  text = text.replace(/(<\/(?:ul|ol|li|h[1-6]|blockquote|pre|hr|p|div|table|thead|tbody|tr|th|td)>)<br>/gi, '$1');
-
-  // Restore code blocks
-  text = text.replace(restoreRegex, (match, index) => codeBlocks[index]);
-
-  // Restore math blocks
-  text = text.replace(mathRestoreRegex, (match, index) => mathBlocks[index]);
-
-  // Wrap in a styled container for consistent typography
-  const rawHtml = `<div style="font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif; line-height: 1.65; color: #d4d4d8;">${text}</div>`;
-
-  // Final sanitization through DOMPurify for defense-in-depth
+  const rawHtml = `<div class="sa-markdown">${renderedHtml}</div>`;
   return sanitizeHtml(rawHtml);
 }
 
@@ -336,7 +257,6 @@ function attachCodeBlockCopyHandlers(container) {
 
   const copyButtons = container.querySelectorAll('.code-block-wrapper .copy-btn');
   copyButtons.forEach(btn => {
-    // Skip if already has handler attached
     if (btn.dataset.handlerAttached) return;
     btn.dataset.handlerAttached = 'true';
 
@@ -344,7 +264,6 @@ function attachCodeBlockCopyHandlers(container) {
       e.preventDefault();
       e.stopPropagation();
 
-      // Find the code element within the same code-block-wrapper
       const wrapper = btn.closest('.code-block-wrapper');
       if (!wrapper) return;
 
@@ -356,20 +275,20 @@ function attachCodeBlockCopyHandlers(container) {
       try {
         await navigator.clipboard.writeText(codeText);
 
-        // Visual feedback
         const originalHTML = btn.innerHTML;
-        btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#4ade80" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg> Copied!';
+        btn.innerHTML = `${CODE_COPIED_ICON_SVG} Copied`;
         btn.style.color = '#4ade80';
 
         setTimeout(() => {
           btn.innerHTML = originalHTML;
-          btn.style.color = '#888';
+          btn.style.color = '';
         }, 2000);
       } catch (err) {
         console.error('Failed to copy code:', err);
         btn.textContent = 'Failed';
         setTimeout(() => {
-          btn.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg> Copy';
+          btn.innerHTML = `${CODE_COPY_ICON_SVG} Copy`;
+          btn.style.color = '';
         }, 2000);
       }
     });

@@ -38,18 +38,24 @@ test('manifest grants Ollama access only as an optional runtime permission', asy
 });
 
 test('DOMPurify loads before markdown rendering utilities', () => {
+    const markedIdx = CONTENT_SCRIPT_FILES.indexOf('lib/marked.min.js');
     const purifier = CONTENT_SCRIPT_FILES.indexOf('lib/purify.min.js');
     const renderer = CONTENT_SCRIPT_FILES.indexOf('src/content/utils.js');
+    assert.ok(markedIdx >= 0);
     assert.ok(purifier >= 0);
+    assert.ok(markedIdx < purifier);
     assert.ok(purifier < renderer);
 });
 
 test('sidepanel loads DOMPurify before markdown rendering utilities', async () => {
     const html = await readFile(new URL('../src/sidepanel/sidepanel.html', import.meta.url), 'utf8');
+    const markedIdx = html.indexOf('lib/marked.min.js');
     const purifier = html.indexOf('lib/purify.min.js');
     const renderer = html.indexOf('../content/utils.js');
+    assert.ok(markedIdx >= 0, 'sidepanel.html must load lib/marked.min.js');
     assert.ok(purifier >= 0, 'sidepanel.html must load lib/purify.min.js');
     assert.ok(renderer >= 0, 'sidepanel.html must load src/content/utils.js');
+    assert.ok(markedIdx < purifier, 'marked.min.js must load before purify.min.js in sidepanel.html');
     assert.ok(purifier < renderer, 'DOMPurify must load before utils.js in sidepanel.html');
 });
 

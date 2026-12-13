@@ -1,7 +1,7 @@
 import { getAIService } from '../ai-service.js';
-import { optimizeMessageHistory } from '../ai/token-budget.js';
+import { optimizeMessageHistory, setDynamicSnipaskModels } from '../ai/token-budget.js';
 import { isGuestMode, isGuestConfigured, makeGuestRequest, GUEST_DEFAULT_MODEL } from '../guest-config.js';
-import { getChatWindowModels, checkGuestModeStatus, getCustomSavedModels, PROVIDER_LABELS, DEFAULT_PROVIDERS } from '../models/models-config.js';
+import { getChatWindowModels, checkGuestModeStatus, getCustomSavedModels, PROVIDER_LABELS, DEFAULT_PROVIDERS, SNIPASK_MODELS_CACHE_KEY } from '../models/models-config.js';
 import { isAutoGuestModel, isByokAutoModel, isGoogleModel, isGroqModel, isOllamaModel, isOpenAIModel, isOpenRouterModel } from '../models/model-routing.js';
 import { OLLAMA_AUTO_TIMEOUT_MS, buildByokAutoPlan, executeByokAutoChain } from '../models/byok-auto.js';
 import { getProviderConfigForModel, getProviderStorageKeys } from '../models/provider-registry.js';
@@ -111,9 +111,11 @@ export async function handleCustomModelValidation(request, sendResponse, signal)
             'customPrompt',
             'selectedMode',
             'interactionMode',
+            SNIPASK_MODELS_CACHE_KEY,
             ...PROVIDER_STORAGE_KEYS,
             'ollamaHost'
         ]);
+        setDynamicSnipaskModels(storage[SNIPASK_MODELS_CACHE_KEY] || null);
 
         const activeKeyOrHost = getProviderCredential(modelName, storage);
         if (!activeKeyOrHost) {
@@ -121,7 +123,9 @@ export async function handleCustomModelValidation(request, sendResponse, signal)
         }
 
         const mode = storage.selectedMode || storage.interactionMode || 'short';
-        const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes);
+        const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes, {
+            dynamicModels: storage[SNIPASK_MODELS_CACHE_KEY]?.models || null
+        });
         const result = await aiService.askText('Reply with OK only.', signal);
 
         sendResponse({
@@ -137,7 +141,7 @@ export async function handleCustomModelValidation(request, sendResponse, signal)
 }
 
 const AUTO_PREF_STORAGE_KEYS = [
-    'enabledProviders', 'enabledModels', 'hiddenModels'
+    'enabledProviders', 'enabledModels', 'hiddenModels', SNIPASK_MODELS_CACHE_KEY
 ];
 
 function formatResolvedAutoModelLabel(candidate, resultModel = null) {
@@ -192,7 +196,11 @@ async function runByokAutoRequest({
             if (!activeKeyOrHost) {
                 throw missingCredentialError(candidate.value);
             }
-            const serviceOptions = candidate.provider === 'ollama' ? { timeoutMs: OLLAMA_AUTO_TIMEOUT_MS } : {};
+            const serviceOptions = candidate.provider === 'ollama'
+                ? { timeoutMs: OLLAMA_AUTO_TIMEOUT_MS }
+                : (candidate.provider === 'snipask'
+                    ? { dynamicModels: storage?.[SNIPASK_MODELS_CACHE_KEY]?.models || null }
+                    : {});
             const aiService = getAIService(
                 activeKeyOrHost,
                 candidate.value,
@@ -228,6 +236,7 @@ export async function handleContinueChat(request, sendResponse, signal, onDelta 
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
             'customModes', ...AUTO_PREF_STORAGE_KEYS, ...PROVIDER_STORAGE_KEYS
         ]);
+        setDynamicSnipaskModels(storage[SNIPASK_MODELS_CACHE_KEY] || null);
 
         const modelName = request.model || storage.selectedModel;
         const isGroq = isGroqModel(modelName);
@@ -303,7 +312,9 @@ export async function handleContinueChat(request, sendResponse, signal, onDelta 
         }
 
         const mode = request.mode || storage.selectedMode || storage.interactionMode || 'short';
-        const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes);
+        const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes, {
+            dynamicModels: storage[SNIPASK_MODELS_CACHE_KEY]?.models || null
+        });
         const optimizedHistory = getBudgetedMessages(history, modelName, mode);
         const result = await aiService.chat(optimizedHistory, signal, typeof onDelta === 'function' ? onDelta : null);
         sendResponse({
@@ -382,13 +393,22 @@ export async function handleChatWindowModels(sendResponse) {
             'enabledProviders',
             'enabledModels',
             'hiddenModels',
+            SNIPASK_MODELS_CACHE_KEY,
             ...PROVIDER_STORAGE_KEYS
         ]);
+        setDynamicSnipaskModels(storage[SNIPASK_MODELS_CACHE_KEY] || null);
         const { isGuestMode: inGuestMode } = await checkGuestModeStatus(storage);
         const enabledProviders = storage.enabledProviders || { groq: true };
         const enabledModels = storage.enabledModels || {};
         const hiddenModels = storage.hiddenModels || {};
-        const models = await getChatWindowModels(enabledProviders, enabledModels, hiddenModels, inGuestMode, storage);
+        const models = await getChatWindowModels(
+            enabledProviders,
+            enabledModels,
+            hiddenModels,
+            inGuestMode,
+            storage,
+            storage[SNIPASK_MODELS_CACHE_KEY] || null
+        );
 
         sendResponse({ success: true, models, isGuestMode: inGuestMode });
     } catch (error) {
@@ -403,6 +423,7 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
             'customModes', ...AUTO_PREF_STORAGE_KEYS, ...PROVIDER_STORAGE_KEYS
         ]);
+        setDynamicSnipaskModels(storage[SNIPASK_MODELS_CACHE_KEY] || null);
         const mode = explicitMode || storage.selectedMode || storage.interactionMode || 'short';
         const requestedModelName = explicitModel || storage.selectedModel || GUEST_DEFAULT_MODEL;
         const inGuestMode = await isGuestMode(storage);
@@ -501,7 +522,9 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
             throw missingCredentialError(modelName);
         }
 
-        const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes);
+        const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes, {
+            dynamicModels: storage[SNIPASK_MODELS_CACHE_KEY]?.models || null
+        });
         const result = type === 'image'
             ? await aiService.askImage(inputContent, signal)
             : await aiService.askText(inputContent, signal);
@@ -530,6 +553,7 @@ export async function handleMultiImageRequest(images, explicitModel, textContext
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
             'customModes', ...AUTO_PREF_STORAGE_KEYS, ...PROVIDER_STORAGE_KEYS
         ]);
+        setDynamicSnipaskModels(storage[SNIPASK_MODELS_CACHE_KEY] || null);
         const mode = explicitMode || storage.selectedMode || storage.interactionMode || 'short';
         const requestedModelName = explicitModel || storage.selectedModel || GUEST_DEFAULT_MODEL;
         const inGuestMode = await isGuestMode(storage);
@@ -622,7 +646,9 @@ export async function handleMultiImageRequest(images, explicitModel, textContext
             throw missingCredentialError(modelName);
         }
 
-        const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes);
+        const aiService = getAIService(activeKeyOrHost, modelName, mode, storage.customPrompt, storage.customModes, {
+            dynamicModels: storage[SNIPASK_MODELS_CACHE_KEY]?.models || null
+        });
         const contentArray = [];
         contentArray.push({ type: 'text', text: textContext || `Analyze these ${images.length} images and provide a helpful response.` });
         for (const img of images) {

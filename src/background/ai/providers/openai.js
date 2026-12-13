@@ -41,7 +41,8 @@ class OpenAICompatibleService extends AbstractAIService {
             finalMessages.unshift({ role: "system", content: this._getSystemInstruction() });
         }
         const visionSafeMessages = this.supportsVision ? finalMessages : this._stripImageParts(finalMessages);
-        const requestMessages = getBudgetedMessages(visionSafeMessages, this.actualModel, this.mode);
+        const budgetModel = this.modelName && this.modelName.startsWith('snipask:') ? this.modelName : this.actualModel;
+        const requestMessages = getBudgetedMessages(visionSafeMessages, budgetModel, this.mode);
 
         const requestBody = buildOpenAICompatibleRequestBody(requestMessages, this.actualModel, this.mode);
         if (this.extraBody) {

@@ -148,3 +148,24 @@ test('Guest Mode hides byokOnly Groq models while BYOK mode includes them when g
     assert.ok(byokIds.includes('minimaxai/minimax-m2.7'), 'BYOK Groq includes minimax-m2.7');
     assert.ok(byokIds.includes('llama-3.3-70b-versatile'), 'BYOK Groq includes llama-3.3-70b-versatile');
 });
+
+test('built-in model display names omit (Vision), (Fast), (Smart), and (Instant) tags', () => {
+    for (const [provider, models] of Object.entries(ALL_MODELS)) {
+        for (const model of models) {
+            assert.equal(
+                /\((?:Vision|Fast|Smart|Instant)\)/i.test(model.name),
+                false,
+                `Unexpected label tag in ALL_MODELS.${provider}: ${model.name}`
+            );
+        }
+    }
+    for (const [provider, models] of Object.entries(CHAT_WINDOW_MODELS)) {
+        for (const model of models) {
+            assert.equal(
+                /\((?:Vision|Fast|Smart|Instant)\)/i.test(model.name),
+                false,
+                `Unexpected label tag in CHAT_WINDOW_MODELS.${provider}: ${model.name}`
+            );
+        }
+    }
+});

@@ -209,15 +209,13 @@ function renderUserMessageContent(targetUI, msgDiv, content, base64Image, displa
 
 function buildAssistantMetaParts(modelLabel, isRegenerated, tokenUsage) {
     const tokenInfo = tokenUsage?.totalTokens ? tokenUsage.totalTokens.toLocaleString() : null;
-    const detailParts = [];
+    const cleanModel = (modelLabel || 'AI').replace(/\s*\((?:Vision|Fast|Smart|Instant)\)/gi, '').trim() || 'AI';
+    const parts = [cleanModel];
 
-    if (tokenInfo) detailParts.push(`${tokenInfo} tokens`);
-    if (isRegenerated) detailParts.push('Regenerated');
+    if (tokenInfo) parts.push(`${tokenInfo} tokens`);
+    if (isRegenerated) parts.push('Regenerated');
 
-    return {
-        model: modelLabel || 'AI',
-        details: detailParts.join(' / ')
-    };
+    return parts.join(' · ');
 }
 
 function renderAssistantMessageContent(targetUI, msgDiv, options) {
@@ -232,21 +230,20 @@ function renderAssistantMessageContent(targetUI, msgDiv, options) {
         tokenUsage
     } = options;
 
-    const labelParts = buildAssistantMetaParts(modelLabel, isRegenerated, tokenUsage);
+    const metaText = buildAssistantMetaParts(modelLabel, isRegenerated, tokenUsage);
     const labelDiv = document.createElement("div");
-    labelDiv.style.cssText = "font-size: var(--sa-type-caption); line-height: var(--sa-leading-tight); color: var(--sa-text-subtle); margin-bottom: var(--sa-space-6); font-weight: var(--sa-font-medium); letter-spacing: 0; display: flex; align-items: center; gap: var(--sa-space-3);";
+    labelDiv.style.cssText = "font-size: 11px; line-height: 1.2; color: #888; margin-bottom: 8px; font-weight: 500; letter-spacing: 0; display: flex; align-items: center; gap: 6px; min-width: 0;";
 
-    const modelSpan = document.createElement("span");
-    modelSpan.textContent = labelParts.model;
-    modelSpan.style.cssText = "color: rgba(255,138,109,0.70);";
-    labelDiv.appendChild(modelSpan);
+    const dotSpan = document.createElement("span");
+    dotSpan.setAttribute('aria-hidden', 'true');
+    dotSpan.style.cssText = "width: 6px; height: 6px; border-radius: 50%; background: #ff6b4a; flex: 0 0 auto;";
+    labelDiv.appendChild(dotSpan);
 
-    if (labelParts.details) {
-        const detailsSpan = document.createElement("span");
-        detailsSpan.textContent = labelParts.details;
-        detailsSpan.style.cssText = "color: var(--sa-text-subtle);";
-        labelDiv.appendChild(detailsSpan);
-    }
+    const metaSpan = document.createElement("span");
+    metaSpan.textContent = metaText;
+    metaSpan.style.cssText = "color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;";
+    labelDiv.appendChild(metaSpan);
+
     msgDiv.appendChild(labelDiv);
 
     const contentDiv = document.createElement("div");

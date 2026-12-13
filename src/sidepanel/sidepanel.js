@@ -81,7 +81,7 @@ async function renderSession(session) {
             sidePanelUi.compareBtn.onclick = async () => {
                 if (sidePanelUi.isGuestMode) {
                     if (typeof showErrorToast === 'function') {
-                        showErrorToast('Compare mode requires your own API key (BYOK). Add an API key in settings to unlock.', { reportable: false });
+                        showErrorToast('Compare mode requires a Snip & Ask Key or your own API key (BYOK). Add one in API Keys to unlock.', { reportable: false });
                     }
                     return;
                 }

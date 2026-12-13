@@ -12,6 +12,18 @@ import { OpenAICompatibleService } from '../src/background/ai/providers/openai.j
 import { getAIService } from '../src/background/ai-service.js';
 import { normalizeProviderErrorMessage, redactSecrets } from '../src/background/ai/errors.js';
 import { buildSafeErrorReport } from '../src/background/core/error-reporter.js';
+import {
+    ALL_MODELS,
+    CHAT_WINDOW_MODELS,
+    SNIPASK_MODELS_CACHE_KEY,
+    SNIPASK_MODELS_CACHE_TTL_MS,
+    getChatWindowModels,
+    getMergedModelsWithCustom,
+    isModelVisionSupported,
+    refreshSnipaskModelsCache
+} from '../src/background/models/models-config.js';
+import { getModelBudget, setDynamicSnipaskModels } from '../src/background/ai/token-budget.js';
+import { createRuntimeMessageListener } from '../src/background/handlers/runtime-router.js';
 
 function createManagedDbMock() {
     const keys = new Map();
@@ -326,10 +338,16 @@ test('POST /billing/webhook bypasses extension origin check, verifies signature,
 test('calculateManagedCostMicroUsd computes 3x markup micro-USD costs accurately', () => {
     assert.equal(MANAGED_MARKUP, 3);
     assert.deepEqual(MANAGED_MODEL_PRICING['gemini-3.5-flash-lite'], {
+        name: 'Gemini 3.5 Flash Lite',
+        supportsVision: true,
+        contextWindow: 1000000,
         inputMicroUsdPerToken: 0.30,
         outputMicroUsdPerToken: 2.50
     });
     assert.deepEqual(MANAGED_MODEL_PRICING['gemini-4-hydrogen'], {
+        name: 'Gemini 4 Hydrogen',
+        supportsVision: true,
+        contextWindow: 1000000,
         inputMicroUsdPerToken: 1.50,
         outputMicroUsdPerToken: 7.50
     });
@@ -775,4 +793,250 @@ test('Popup UI wires Snip & Ask Key ($5) button, footer Support icon, and condit
     assert.match(popupJs, /MANAGED_KEYS_PRICING_URL = 'https:\/\/sauravchourasia\.me\/snip-and-ask\/#pricing'/);
     assert.match(popupJs, /updateManagedKeyCallout/);
     assert.match(popupJs, /savedValues\.snipaskKey/);
+    assert.match(popupHtml, /id="dismissByokAutoWarning"/);
+    assert.match(popupCss, /\.byok-auto-dismiss-btn/);
+    assert.match(popupJs, /byokAutoWarningDismissed/);
+    assert.match(popupJs, /dismissByokAutoWarning/);
+});
+
+test('worker GET /v1/models syncs from MANAGED_MODEL_PRICING, sets cache/CORS headers, and rejects non-GET with 405', async () => {
+    const env = { ALLOWED_EXTENSION_IDS: 'test-ext-id' };
+
+    const preflightRes = await worker.fetch(new Request('https://worker.example.com/v1/models', {
+        method: 'OPTIONS',
+        headers: { Origin: 'chrome-extension://test-ext-id' }
+    }), env);
+    assert.equal(preflightRes.status, 200);
+    assert.equal(preflightRes.headers.get('Access-Control-Allow-Origin'), 'chrome-extension://test-ext-id');
+
+    const getRes = await worker.fetch(new Request('https://worker.example.com/v1/models', {
+        method: 'GET',
+        headers: { Origin: 'chrome-extension://test-ext-id' }
+    }), env);
+    assert.equal(getRes.status, 200);
+    assert.equal(getRes.headers.get('Cache-Control'), 'public, max-age=300');
+    assert.equal(getRes.headers.get('Access-Control-Allow-Origin'), 'chrome-extension://test-ext-id');
+
+    const payload = await getRes.json();
+    const expectedModels = Object.entries(MANAGED_MODEL_PRICING).map(([id, cfg]) => ({
+        id,
+        name: cfg.name,
+        supportsVision: cfg.supportsVision !== false,
+        contextWindow: cfg.contextWindow || 128000
+    }));
+    assert.deepEqual(payload, { models: expectedModels });
+
+    const postRes = await worker.fetch(new Request('https://worker.example.com/v1/models', {
+        method: 'POST',
+        headers: { Origin: 'chrome-extension://test-ext-id' },
+        body: '{}'
+    }), env);
+    assert.equal(postRes.status, 405);
+});
+
+test('dynamic snipaskModelsCache merges into model catalogs, respects TTL/diff broadcasts, and falls back to 2 defaults', async () => {
+    // 1. Offline / missing cache falls back to the 2 built-in defaults
+    const offlineMerged = getMergedModelsWithCustom(ALL_MODELS, {}, null);
+    assert.deepEqual(
+        offlineMerged.snipask.map((m) => m.value),
+        ['snipask:gemini-3.5-flash-lite', 'snipask:gemini-4-hydrogen']
+    );
+
+    const corruptMerged = getMergedModelsWithCustom(CHAT_WINDOW_MODELS, {}, { models: [{ id: '', name: '' }, null] });
+    assert.deepEqual(
+        corruptMerged.snipask.map((m) => m.value),
+        ['snipask:gemini-3.5-flash-lite', 'snipask:gemini-4-hydrogen']
+    );
+
+    // 2. Valid cache overrides static catalog and drives vision/budget lookups
+    const sampleCache = {
+        fetchedAt: 1000,
+        models: [
+            { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', supportsVision: true, contextWindow: 1000000 },
+            { id: 'nova-text-only', name: 'Nova Text Only', supportsVision: false, contextWindow: 256000 },
+            { id: 'hydrogen-future', name: 'Hydrogen Future', supportsVision: true, contextWindow: 500000 }
+        ]
+    };
+    const mergedWithDynamic = getMergedModelsWithCustom(ALL_MODELS, {}, sampleCache);
+    assert.deepEqual(
+        mergedWithDynamic.snipask.map((m) => m.value),
+        ['snipask:gemini-3.5-flash-lite', 'snipask:nova-text-only', 'snipask:hydrogen-future']
+    );
+    assert.equal(isModelVisionSupported('snipask:nova-text-only', null, sampleCache), false);
+    assert.equal(isModelVisionSupported('snipask:hydrogen-future', null, sampleCache), true);
+    assert.equal(isModelVisionSupported('snipask:completely-unknown', null, sampleCache), true);
+
+    setDynamicSnipaskModels(sampleCache);
+    assert.equal(getModelBudget('snipask:nova-text-only').contextWindow, 256000);
+    assert.equal(getModelBudget('snipask:unknown-future-model').contextWindow, 128000);
+    setDynamicSnipaskModels(null);
+
+    // 3. refreshSnipaskModelsCache validates entries, respects 6h TTL, and broadcasts only on change
+    const storageState = {};
+    const runtimeMessages = [];
+    const tabMessages = [];
+    const mockChrome = {
+        runtime: {
+            id: 'test-ext-id',
+            async sendMessage(msg) { runtimeMessages.push(msg); }
+        },
+        tabs: {
+            query(_q, cb) { cb([{ id: 7 }]); },
+            async sendMessage(tabId, msg) { tabMessages.push({ tabId, msg }); }
+        },
+        storage: {
+            local: {
+                async get(keys) {
+                    const out = {};
+                    for (const k of keys) out[k] = storageState[k];
+                    return out;
+                },
+                async set(vals) {
+                    Object.assign(storageState, vals);
+                }
+            }
+        }
+    };
+
+    const t0 = 1_700_000_000_000;
+    let fetchCalls = 0;
+    const firstFetch = async () => {
+        fetchCalls += 1;
+        return new Response(JSON.stringify({
+            models: [
+                { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', supportsVision: true, contextWindow: 1000000 },
+                { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', supportsVision: true, contextWindow: 1000000 },
+                { id: 'invalid-no-name', name: '   ' },
+                { id: 'gemini-4-pro', name: 'Gemini 4 Pro', supportsVision: true, contextWindow: 1000000 }
+            ]
+        }), { status: 200 });
+    };
+
+    const firstRes = await refreshSnipaskModelsCache({ fetchFn: firstFetch, chromeApi: mockChrome, now: t0 });
+    assert.equal(firstRes.updated, true);
+    assert.equal(firstRes.changed, true);
+    assert.equal(fetchCalls, 1);
+    assert.equal(storageState[SNIPASK_MODELS_CACHE_KEY].models.length, 3);
+    assert.equal(runtimeMessages.length, 1);
+    assert.equal(runtimeMessages[0].action, 'AVAILABLE_MODELS_CHANGED');
+    assert.equal(tabMessages.length, 1);
+
+    // Within 6h TTL: skipped with zero fetch
+    const withinTtlRes = await refreshSnipaskModelsCache({
+        fetchFn: firstFetch,
+        chromeApi: mockChrome,
+        now: t0 + SNIPASK_MODELS_CACHE_TTL_MS - 1000
+    });
+    assert.equal(withinTtlRes.fromCache, true);
+    assert.equal(fetchCalls, 1);
+
+    // After 6h TTL with identical model list: updates fetchedAt but does NOT re-broadcast
+    const afterTtlSameRes = await refreshSnipaskModelsCache({
+        fetchFn: firstFetch,
+        chromeApi: mockChrome,
+        now: t0 + SNIPASK_MODELS_CACHE_TTL_MS + 1000
+    });
+    assert.equal(afterTtlSameRes.updated, true);
+    assert.equal(afterTtlSameRes.changed, false);
+    assert.equal(fetchCalls, 2);
+    assert.equal(runtimeMessages.length, 1, 'Unchanged list must not re-broadcast AVAILABLE_MODELS_CHANGED');
+    assert.equal(storageState[SNIPASK_MODELS_CACHE_KEY].fetchedAt, t0 + SNIPASK_MODELS_CACHE_TTL_MS + 1000);
+
+    // getChatWindowModels sees the dynamic model when snipask is active
+    const origChrome = globalThis.chrome;
+    globalThis.chrome = mockChrome;
+    try {
+        const chatModels = await getChatWindowModels(
+            { snipask: true },
+            {},
+            {},
+            false,
+            { snipaskKey: 'snip_test_123' },
+            storageState[SNIPASK_MODELS_CACHE_KEY]
+        );
+        assert.ok(chatModels.some((m) => m.value === 'snipask:gemini-4-pro'));
+    } finally {
+        globalThis.chrome = origChrome;
+    }
+});
+
+test('MOVE_SIDEPANEL_TO_POPUP prefers active injectable tab over stale session.activeTabId and falls back on restricted tabs', async () => {
+    const origChrome = globalThis.chrome;
+    const sentToTabs = [];
+    const sidePanelCloseCalls = [];
+    const sidePanelSetOptionsCalls = [];
+
+    let currentActiveTab = { id: 202, windowId: 9, url: 'https://developer.chrome.com/docs' };
+    const tabsById = {
+        101: { id: 101, windowId: 9, url: 'https://stale-original-tab.example.com' },
+        202: currentActiveTab,
+        303: { id: 303, windowId: 9, url: 'chrome://extensions/' }
+    };
+
+    const mockStorage = {};
+    globalThis.chrome = {
+        tabs: {
+            async query() { return [currentActiveTab]; },
+            async get(id) { return tabsById[id] || null; },
+            async sendMessage(tabId, msg) {
+                sentToTabs.push({ tabId, msg });
+                return { success: true };
+            }
+        },
+        sidePanel: {
+            async close(opts) { sidePanelCloseCalls.push(opts); },
+            async setOptions(opts) { sidePanelSetOptionsCalls.push(opts); }
+        },
+        storage: {
+            local: {
+                async get(keys) {
+                    const out = {};
+                    if (Array.isArray(keys)) keys.forEach((k) => { out[k] = mockStorage[k]; });
+                    return out;
+                },
+                async set(vals) { Object.assign(mockStorage, vals); }
+            }
+        },
+        scripting: { async executeScript() {} },
+        runtime: { sendMessage: async () => {} }
+    };
+
+    const listener = createRuntimeMessageListener();
+    const dispatchPopout = (session) => new Promise((resolve) => {
+        listener({ action: 'MOVE_SIDEPANEL_TO_POPUP', session }, {}, resolve);
+    });
+
+    try {
+        // Case 1: User switched to an injectable HTTPS tab (202) after opening Side Panel on tab 101
+        const res1 = await dispatchPopout({ activeTabId: 101, windowId: 9, chatHistory: [] });
+        assert.equal(res1.success, true);
+        const openCall1 = sentToTabs.find((c) => c.msg?.action === 'OPEN_FLOATING_CHAT_SESSION');
+        assert.equal(openCall1.tabId, 202);
+        assert.equal(openCall1.msg.session.activeTabId, 202);
+        assert.ok(sidePanelCloseCalls.some((c) => c.windowId === 9));
+        assert.ok(sidePanelSetOptionsCalls.some((c) => c.tabId === 101 && c.enabled === false));
+
+        // Case 2: Active tab is restricted (chrome://extensions/), so fall back to session.activeTabId (101)
+        sentToTabs.length = 0;
+        currentActiveTab = tabsById[303];
+        tabsById[202] = currentActiveTab;
+        const res2 = await dispatchPopout({ activeTabId: 101, windowId: 9, chatHistory: [] });
+        assert.equal(res2.success, true);
+        const openCall2 = sentToTabs.find((c) => c.msg?.action === 'OPEN_FLOATING_CHAT_SESSION');
+        assert.equal(openCall2.tabId, 101);
+        assert.equal(openCall2.msg.session.activeTabId, 101);
+    } finally {
+        globalThis.chrome = origChrome;
+    }
+});
+
+test('base-service prompts use clean UTF-8 em-dash and preview mock falls back to 2.0.4', async () => {
+    const { readFileSync } = await import('node:fs');
+    const baseService = readFileSync(new URL('../src/background/ai/base-service.js', import.meta.url), 'utf8');
+    const previewMock = readFileSync(new URL('../scripts/preview-chrome-mock.js', import.meta.url), 'utf8');
+
+    assert.equal(baseService.includes('â€”'), false);
+    assert.equal(baseService.includes('—'), true);
+    assert.equal(previewMock.includes("'2.0.3'"), false);
+    assert.equal(previewMock.includes("'2.0.4'"), true);
 });

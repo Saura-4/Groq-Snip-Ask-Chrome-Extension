@@ -18,7 +18,6 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
     snipask: {
         id: 'snipask',
         label: 'Snip & Ask Key',
-        description: '$5 prepaid pack — no provider setup',
         prefix: 'snipask:',
         storageKey: 'snipaskKey',
         toggleId: 'providerSnipAsk',
@@ -28,19 +27,19 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
         dashboardUrl: 'https://sauravchourasia.me/snip-and-ask/#pricing',
         apiEndpoint: 'https://snip-ask-guest.saurav04042004.workers.dev/v1/chat/completions',
         balanceEndpoint: 'https://snip-ask-guest.saurav04042004.workers.dev/v1/balance',
+        modelsEndpoint: 'https://snip-ask-guest.saurav04042004.workers.dev/v1/models',
         supportsStreaming: false,
         sendExtensionId: true,
         timeoutMs: 90000,
         models: [
-            { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite (Fast)', vision: true, chat: true },
-            { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen (Smart)', vision: true, chat: true }
+            { id: 'gemini-3.5-flash-lite', name: 'Gemini 3.5 Flash Lite', vision: true, chat: true, contextWindow: 1000000 },
+            { id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', vision: true, chat: true, contextWindow: 1000000 }
         ]
     },
 
     deepseek: {
         id: 'deepseek',
         label: 'DeepSeek',
-        description: 'V4.1 Flash, 1M context',
         beta: true,
         prefix: 'deepseek:',
         storageKey: 'deepseekKey',
@@ -68,7 +67,6 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
     cerebras: {
         id: 'cerebras',
         label: 'Cerebras',
-        description: 'Very fast inference',
         beta: true,
         prefix: 'cerebras:',
         storageKey: 'cerebrasKey',
@@ -97,7 +95,6 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
     zai: {
         id: 'zai',
         label: 'Z.AI (GLM)',
-        description: 'GLM 5.3 series',
         prefix: 'zai:',
         storageKey: 'zaiKey',
         toggleId: 'providerZai',
@@ -129,7 +126,6 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
     moonshot: {
         id: 'moonshot',
         label: 'Kimi (Moonshot)',
-        description: 'Kimi K3.1 Pro, 1M context',
         beta: true,
         prefix: 'moonshot:',
         storageKey: 'moonshotKey',
@@ -160,7 +156,6 @@ const OPENAI_COMPATIBLE_PROVIDERS = {
     meta: {
         id: 'meta',
         label: 'Meta (Model API)',
-        description: 'Muse Spark & Muse Wonder',
         beta: true,
         prefix: 'meta:',
         storageKey: 'metaKey',
@@ -226,7 +221,7 @@ function buildModelOptions(config, chatOnly = false) {
         .filter(model => (chatOnly ? model.chat === true : true))
         .map(model => ({
             value: toModelValue(config, model.id),
-            name: chatOnly || !model.vision ? model.name : `${model.name} (Vision)`,
+            name: model.name,
             supportsVision: config.textOnly === true ? false : model.vision === true
         }));
 
@@ -242,13 +237,25 @@ function buildModelOptions(config, chatOnly = false) {
  * Unknown (custom) models are treated as vision-capable unless the provider is
  * marked text-only, so a user's own multimodal model still works.
  */
-function isVisionCapableModel(config, modelId) {
+function isVisionCapableModel(config, modelId, dynamicModels = null) {
     if (!config || config.textOnly === true) return false;
     if (!modelId || typeof modelId !== 'string') return false;
 
     const bare = modelId.startsWith(config.prefix) ? modelId.slice(config.prefix.length) : modelId;
+    if (Array.isArray(dynamicModels)) {
+        const dynamicMatch = dynamicModels.find(
+            model => model && typeof model.id === 'string' && model.id.toLowerCase() === bare.toLowerCase()
+        );
+        if (dynamicMatch && typeof dynamicMatch.supportsVision === 'boolean') {
+            return dynamicMatch.supportsVision;
+        }
+    }
+
     const known = config.models.find(model => model.id.toLowerCase() === bare.toLowerCase());
     if (known) return known.vision === true;
+
+    // Newly added Snip & Ask managed models default to vision-capable unless marked false.
+    if (config.id === 'snipask') return true;
 
     const lower = bare.toLowerCase();
     return lower.includes('vision') ||

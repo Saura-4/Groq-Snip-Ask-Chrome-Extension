@@ -121,7 +121,7 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
                 if (request.compare && request.session?.isGuestMode) {
                     sendResponse({
                         success: false,
-                        error: 'Compare mode requires your own API key (BYOK).'
+                        error: 'Compare mode requires a Snip & Ask Key or your own API key (BYOK). Add one in API Keys to unlock.'
                     });
                     return;
                 }

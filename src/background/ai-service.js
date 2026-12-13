@@ -33,7 +33,7 @@ export function getAIService(apiKeyOrHost, modelName, interactionMode, customPro
             headers,
             extraBody: registryProvider.extraBody || null,
             timeoutMs: registryProvider.timeoutMs,
-            supportsVision: isVisionCapableModel(registryProvider, modelName),
+            supportsVision: isVisionCapableModel(registryProvider, modelName, serviceOptions.dynamicModels || null),
             supportsStreaming: registryProvider.supportsStreaming !== false
         });
     }

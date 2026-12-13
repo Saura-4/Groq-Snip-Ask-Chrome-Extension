@@ -224,7 +224,7 @@
       id: 'preview-extension-id',
       getManifest() {
         return {
-          version: window.__SA_MANIFEST_VERSION__ || '2.0.3',
+          version: window.__SA_MANIFEST_VERSION__ || '2.0.4',
           name: 'Snip & Ask - AI Screen Assistant'
         };
       },
@@ -239,7 +239,7 @@
           return Promise.resolve({
             success: true,
             preview: {
-              extensionVersion: window.__SA_MANIFEST_VERSION__ || '2.0.3',
+              extensionVersion: window.__SA_MANIFEST_VERSION__ || '2.0.4',
               authMode: 'guest',
               category: msg?.report?.category || 'bug',
               note: '(Preview diagnostic sample)'
