@@ -335,6 +335,93 @@
                 line-height: 1.6;
             }
 
+            .hero-grid {
+                display: grid;
+                grid-template-columns: 1.05fr 0.95fr;
+                gap: 32px;
+                align-items: center;
+            }
+
+            .hero-copy {
+                min-width: 0;
+            }
+
+            .hero-preview {
+                margin: 0;
+                border: 1px solid var(--border-card);
+                border-radius: 14px;
+                overflow: hidden;
+                background: var(--bg-card);
+            }
+
+            .hero-preview-bar {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                gap: 10px;
+                padding: 9px 14px;
+                border-bottom: 1px solid var(--border-subtle);
+                background: #141414;
+                font-size: 12px;
+                font-weight: 500;
+                color: var(--text-muted);
+            }
+
+            .hero-preview-dots {
+                display: inline-flex;
+                align-items: center;
+                gap: 5px;
+            }
+
+            .hero-preview-dots span {
+                width: 7px;
+                height: 7px;
+                border-radius: 50%;
+                background: rgba(255, 255, 255, 0.16);
+            }
+
+            .hero-preview img {
+                width: 100%;
+                height: auto;
+                display: block;
+            }
+
+            .hero-actions {
+                margin-top: 20px;
+                display: flex;
+                flex-wrap: wrap;
+                gap: 10px;
+            }
+
+            .hero-pill {
+                display: inline-flex;
+                align-items: center;
+                gap: 7px;
+                min-height: 36px;
+                padding: 7px 14px;
+                border-radius: 999px;
+                background: var(--bg-control);
+                border: 1px solid var(--border-control);
+                color: var(--text-heading);
+                font-size: 13.5px;
+                font-weight: 500;
+                text-decoration: none;
+                transition: background-color var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+            }
+
+            .hero-pill:hover {
+                background: var(--bg-control-hover);
+                border-color: var(--border-control-hover);
+                color: var(--text-heading);
+            }
+
+            .hero-pill svg {
+                width: 14px;
+                height: 14px;
+                flex-shrink: 0;
+                color: var(--coral);
+            }
+
             /* Sections */
             .section {
                 padding: 44px 0;
@@ -384,6 +471,9 @@
             }
 
             .card-title {
+                display: inline-flex;
+                align-items: center;
+                gap: 8px;
                 font-size: 17px;
                 font-weight: 700;
                 color: var(--text-heading);
@@ -776,6 +866,12 @@
             }
         }
 
+        @media (max-width: 860px) {
+            .hero-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
         @media (max-width: 768px) {
             .grid-2,
             .grid-keys,
@@ -823,6 +919,8 @@
             .card,
             .slim-bar,
             .btn,
+            .hero-pill,
+            .hero-preview,
             .pill,
             .badge,
             .callout,
@@ -865,12 +963,31 @@
     <main id="main" tabindex="-1">
         <!-- Hero Intro -->
         <section class="hero">
-            <div class="container">
-                <span class="kicker">INSTALLED &middot; SETUP GUIDE</span>
-                <h1>Ready to snip. <span class="hero-accent">No login needed.</span></h1>
-                <p class="hero-subtitle">
-                    Guest Mode works right away. Pin the extension to your toolbar, snip anything on screen, and add your own keys or a $5 Snip &amp; Ask Key whenever you want more.
-                </p>
+            <div class="container hero-grid">
+                <div class="hero-copy">
+                    <span class="kicker">INSTALLED &middot; SETUP GUIDE</span>
+                    <h1>Ready to snip. <span class="hero-accent">No login needed.</span></h1>
+                    <p class="hero-subtitle">
+                        Guest Mode works right away. Pin the extension to your toolbar, snip anything on screen, and add your own keys or a $5 Snip &amp; Ask Key whenever you want more.
+                    </p>
+                    <div class="hero-actions">
+                        <a href="https://sauravchourasia.me/snip-and-ask/#walkthrough" target="_blank" rel="noopener noreferrer" class="hero-pill">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="10"></circle>
+                                <polygon points="10 8 16 12 10 16 10 8"></polygon>
+                            </svg>
+                            Watch Walkthrough &#8599;
+                        </a>
+                    </div>
+                </div>
+
+                <figure class="hero-preview">
+                    <div class="hero-preview-bar" aria-hidden="true">
+                        <span class="hero-preview-dots"><span></span><span></span><span></span></span>
+                        <span>Snip &amp; Ask in action</span>
+                    </div>
+                    <img src="../../assets/snip_and_ask_video_and_gif/snip_and_ask_gif.gif" alt="Snip &amp; Ask walkthrough showing screen snipping and AI explanation" loading="eager">
+                </figure>
             </div>
         </section>
 
@@ -960,7 +1077,7 @@
 
                     <article class="card card--featured card-col">
                         <div class="card-top">
-                            <h3 class="card-title">Snip &amp; Ask Key</h3>
+                            <h3 class="card-title"><img src="../../assets/logos/snipask/snipask.svg" alt="" width="20" height="20" draggable="false">Snip &amp; Ask Key</h3>
                         </div>
                         <p class="card-desc">Skip provider accounts &mdash; one-time $5 prepaid balance, no subscription, no expiry.</p>
 

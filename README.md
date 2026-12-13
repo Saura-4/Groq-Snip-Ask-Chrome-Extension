@@ -6,7 +6,7 @@ Snip any part of your screen and ask AI to explain, solve, or debug it. Supports
 
 ## Demo
 
-![Snip & Ask Demo](assets/snip_and_ask_gif.gif)
+![Snip & Ask Demo](assets/snip_and_ask_video_and_gif/snip_and_ask_gif.gif)
 
 [Watch the full demo on YouTube](https://www.youtube.com/watch?v=8l1faIe5hic)
 
