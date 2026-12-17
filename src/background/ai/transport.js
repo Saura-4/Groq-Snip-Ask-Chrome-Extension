@@ -1,4 +1,5 @@
 const CLOUD_TIMEOUT_MS = 30000;
+const GEMINI_TIMEOUT_MS = 90000;
 const OPENROUTER_TIMEOUT_MS = 90000;
 const LOCAL_TIMEOUT_MS = 120000;
 
@@ -52,6 +53,7 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = CLOUD_TIMEOUT_MS,
 
 export {
     CLOUD_TIMEOUT_MS,
+    GEMINI_TIMEOUT_MS,
     LOCAL_TIMEOUT_MS,
     OPENROUTER_TIMEOUT_MS,
     fetchWithTimeout

@@ -8,7 +8,11 @@ import { getAllProviderCredentialKeys } from './key-cleanup.js';
 const REPORT_TIMEOUT_MS = 10000;
 const MAX_ERROR_MESSAGE_LENGTH = 800;
 const MAX_USER_NOTE_LENGTH = 1000;
+const MAX_CONTACT_LENGTH = 120;
+const LAST_ERROR_STORAGE_KEY = 'snipAskLastError';
+const LAST_ERROR_MAX_AGE_MS = 15 * 60 * 1000;
 const ALLOWED_CATEGORIES = new Set(['bug', 'provider', 'feature', 'other']);
+const ALLOWED_REQUEST_KINDS = new Set(['text', 'vision', 'chat']);
 const SECRET_CREDENTIAL_KEYS = getAllProviderCredentialKeys().filter((key) => key !== 'ollamaHost');
 
 function truncateString(value, maxLength) {
@@ -41,6 +45,58 @@ function getConciseBrowserInfo() {
     else if (ua.includes('Linux')) osPart = 'Linux';
 
     return `${browserPart} (${osPart})`;
+}
+
+export async function recordLastError(details = {}, storage = null) {
+    if (typeof chrome === 'undefined' || !chrome?.storage?.session?.set) {
+        return;
+    }
+
+    const knownSecrets = collectSecretCredentials(storage);
+    const errorMessage = truncateString(
+        redactSecrets(typeof details?.errorMessage === 'string' ? details.errorMessage : '', knownSecrets),
+        MAX_ERROR_MESSAGE_LENGTH
+    );
+    if (!errorMessage) {
+        return;
+    }
+
+    const entry = {
+        errorMessage,
+        model: truncateString(String(details?.model || ''), 120),
+        mode: truncateString(String(details?.mode || ''), 40),
+        source: truncateString(String(details?.source || 'snip-ai'), 60),
+        requestKind: ALLOWED_REQUEST_KINDS.has(details?.requestKind) ? details.requestKind : null,
+        elapsedMs: Number.isFinite(details?.elapsedMs) && details.elapsedMs >= 0 ? Math.round(details.elapsedMs) : null,
+        httpStatus: Number.isInteger(details?.httpStatus) && details.httpStatus >= 0 && details.httpStatus <= 599 ? details.httpStatus : null,
+        recordedAt: Date.now()
+    };
+
+    try {
+        await chrome.storage.session.set({ [LAST_ERROR_STORAGE_KEY]: entry });
+    } catch {
+        // Ignore session storage failures
+    }
+}
+
+export async function getRecentLastError() {
+    if (typeof chrome === 'undefined' || !chrome?.storage?.session?.get) {
+        return null;
+    }
+
+    let stored;
+    try {
+        stored = await chrome.storage.session.get(LAST_ERROR_STORAGE_KEY);
+    } catch {
+        return null;
+    }
+
+    const entry = stored?.[LAST_ERROR_STORAGE_KEY];
+    if (!entry || !Number.isFinite(entry.recordedAt) || (Date.now() - entry.recordedAt) > LAST_ERROR_MAX_AGE_MS) {
+        return null;
+    }
+
+    return entry;
 }
 
 /**
@@ -103,7 +159,61 @@ export async function buildSafeErrorReport(input = {}, storage = {}, manifestVer
         report.category = category;
     }
 
+    const locale = truncateString(
+        typeof navigator !== 'undefined' && typeof navigator.language === 'string' ? navigator.language : '',
+        24
+    );
+    if (locale) {
+        report.locale = locale;
+    }
+
+    const contact = truncateString(
+        redactSecrets(typeof safeInput.contact === 'string' ? safeInput.contact : '', knownSecrets),
+        MAX_CONTACT_LENGTH
+    );
+    if (contact) {
+        report.contact = contact;
+    }
+
+    if (ALLOWED_REQUEST_KINDS.has(safeInput.requestKind)) {
+        report.requestKind = safeInput.requestKind;
+    }
+
+    if (Number.isFinite(safeInput.elapsedMs) && safeInput.elapsedMs >= 0) {
+        report.elapsedMs = Math.round(safeInput.elapsedMs);
+    }
+
+    if (Number.isInteger(safeInput.httpStatus) && safeInput.httpStatus >= 0 && safeInput.httpStatus <= 599) {
+        report.httpStatus = safeInput.httpStatus;
+    }
+
+    if (Number.isFinite(safeInput.lastErrorAgeSec) && safeInput.lastErrorAgeSec >= 0) {
+        report.lastErrorAgeSec = Math.round(safeInput.lastErrorAgeSec);
+    }
+
     return report;
+}
+
+async function enrichIssueInputWithLastError(input = {}) {
+    if (input?.type !== 'issue' || (typeof input?.errorMessage === 'string' && input.errorMessage.trim())) {
+        return input;
+    }
+
+    const recent = await getRecentLastError();
+    if (!recent) {
+        return input;
+    }
+
+    return {
+        ...input,
+        errorMessage: recent.errorMessage,
+        model: input.model || recent.model || undefined,
+        mode: input.mode || recent.mode || undefined,
+        requestKind: input.requestKind ?? recent.requestKind,
+        elapsedMs: input.elapsedMs ?? recent.elapsedMs,
+        httpStatus: input.httpStatus ?? recent.httpStatus,
+        lastErrorAgeSec: Math.max(0, Math.round((Date.now() - recent.recordedAt) / 1000))
+    };
 }
 
 async function loadReportStorage() {
@@ -118,13 +228,15 @@ async function loadReportStorage() {
 
 export async function getSafeReportPreview(input = {}) {
     const storage = await loadReportStorage();
-    return buildSafeErrorReport(input, storage);
+    const enrichedInput = await enrichIssueInputWithLastError(input);
+    return buildSafeErrorReport(enrichedInput, storage);
 }
 
 export async function submitErrorReport(input = {}) {
     const storage = await loadReportStorage();
     const knownSecrets = collectSecretCredentials(storage);
-    const report = await buildSafeErrorReport(input, storage);
+    const enrichedInput = await enrichIssueInputWithLastError(input);
+    const report = await buildSafeErrorReport(enrichedInput, storage);
 
     const endpoint = `${GUEST_WORKER_URL.replace(/\/$/, '')}/report-error`;
     const controller = new AbortController();

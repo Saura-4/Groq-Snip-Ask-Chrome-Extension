@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { buildSafeErrorReport } from '../src/background/core/error-reporter.js';
+import { GEMINI_TIMEOUT_MS } from '../src/background/ai/transport.js';
 import worker, { scrubReportSecrets } from '../cloudflare-worker/worker.js';
 
 test('buildSafeErrorReport scrubs both errorMessage and userNote against stored secrets and omits sensitive fields', async () => {
@@ -217,4 +218,44 @@ test('worker /report-error validates extension id, size, JSON, rate limit, webho
     }
 
     assert.equal(scrubReportSecrets('gsk_1234567890abcdef'), '[REDACTED]');
+});
+
+test('GEMINI_TIMEOUT_MS is 90000 and buildSafeErrorReport sanitizes contact and diagnostic metadata', async () => {
+    assert.equal(GEMINI_TIMEOUT_MS, 90000);
+
+    const geminiKey = 'AIzaSySecretGeminiKey987654321';
+    const validReport = await buildSafeErrorReport({
+        type: 'issue',
+        contact: `Discord: user#1234 ${geminiKey} ${'x'.repeat(200)}`,
+        requestKind: 'vision',
+        elapsedMs: 1234.6,
+        httpStatus: 504,
+        lastErrorAgeSec: 42.4
+    }, {
+        enabledProviders: { google: true },
+        geminiKey
+    }, '2.0.4');
+
+    assert.equal(validReport.contact.includes(geminiKey), false);
+    assert.match(validReport.contact, /\[REDACTED\]/);
+    assert.equal(validReport.contact.length, 120);
+    assert.equal(validReport.requestKind, 'vision');
+    assert.equal(validReport.elapsedMs, 1235);
+    assert.equal(validReport.httpStatus, 504);
+    assert.equal(validReport.lastErrorAgeSec, 42);
+
+    const invalidReport = await buildSafeErrorReport({
+        type: 'issue',
+        contact: '   ',
+        requestKind: 'invalid-kind',
+        elapsedMs: -5,
+        httpStatus: 700,
+        lastErrorAgeSec: Number.NaN
+    }, {}, '2.0.4');
+
+    assert.equal('contact' in invalidReport, false);
+    assert.equal('requestKind' in invalidReport, false);
+    assert.equal('elapsedMs' in invalidReport, false);
+    assert.equal('httpStatus' in invalidReport, false);
+    assert.equal('lastErrorAgeSec' in invalidReport, false);
 });

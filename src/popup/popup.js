@@ -1415,25 +1415,27 @@ function setupEventListeners() {
   // Report an issue modal
   document.getElementById('reportIssueBtn')?.addEventListener('click', async () => {
     const sent = await openIssueReportModal({
-      onFetchPreview: async ({ category, userNote }) => {
+      onFetchPreview: async ({ category, userNote, contact }) => {
         const res = await chrome.runtime.sendMessage({
           action: 'GET_REPORT_PREVIEW',
           report: {
             type: 'issue',
             category,
             userNote,
+            contact,
             source: 'popup-issue'
           }
         });
         return res?.success ? res.preview : null;
       },
-      onSubmit: async ({ category, userNote }) => {
+      onSubmit: async ({ category, userNote, contact }) => {
         return chrome.runtime.sendMessage({
           action: 'REPORT_ERROR',
           report: {
             type: 'issue',
             category,
             userNote,
+            contact,
             source: 'popup-issue'
           }
         });

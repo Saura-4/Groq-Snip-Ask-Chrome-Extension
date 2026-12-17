@@ -2142,6 +2142,7 @@ body.settings-open {
 }
 
 .sa-modal-select,
+.sa-modal-input,
 .sa-modal-textarea {
     width: 100%;
     padding: var(--sa-space-4) var(--sa-space-5);
@@ -2156,8 +2157,45 @@ body.settings-open {
 }
 
 .sa-modal-select:focus,
+.sa-modal-input:focus,
 .sa-modal-textarea:focus {
     border-color: var(--sa-accent);
+}
+
+.sa-issue-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: var(--sa-space-4);
+}
+
+.sa-issue-chip {
+    padding: 4px 9px;
+    border-radius: var(--sa-radius-pill);
+    border: var(--sa-border-default);
+    background: var(--sa-surface-control);
+    color: var(--sa-text-secondary);
+    font-family: inherit;
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.sa-issue-chip:hover:not(:disabled) {
+    border-color: rgba(255, 107, 74, 0.45);
+    color: var(--sa-text-primary);
+}
+
+.sa-issue-chip.active {
+    background: rgba(255, 107, 74, 0.16);
+    border-color: #ff6b4a;
+    color: #ff8a6d;
+}
+
+.sa-issue-chip:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
 }
 
 .sa-modal-textarea {

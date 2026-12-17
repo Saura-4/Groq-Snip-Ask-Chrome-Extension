@@ -2,7 +2,7 @@ import { normalizeProviderScopedModelName } from '../../models/model-routing.js'
 import { AbstractAIService } from '../base-service.js';
 import { createProviderHttpError } from '../errors.js';
 import { getBudgetedMessages, getMaxTokensForMode } from '../token-budget.js';
-import { CLOUD_TIMEOUT_MS, fetchWithTimeout } from '../transport.js';
+import { GEMINI_TIMEOUT_MS, fetchWithTimeout } from '../transport.js';
 import { streamGeminiContent } from '../streaming.js';
 import { createTextSnipMessage } from '../text-utils.js';
 
@@ -93,7 +93,7 @@ class GeminiService extends AbstractAIService {
                 body: payload,
                 onDelta,
                 signal,
-                timeoutMs: CLOUD_TIMEOUT_MS,
+                timeoutMs: GEMINI_TIMEOUT_MS,
                 providerName: 'Google Gemini'
             });
             return {
@@ -107,7 +107,7 @@ class GeminiService extends AbstractAIService {
             method: "POST",
             headers: requestHeaders,
             body: JSON.stringify(payload)
-        }, CLOUD_TIMEOUT_MS, signal);
+        }, GEMINI_TIMEOUT_MS, signal);
 
         const data = await response.json();
         if (!response.ok) throw createProviderHttpError(response, data, 'Google Gemini');

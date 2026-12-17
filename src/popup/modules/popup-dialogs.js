@@ -184,6 +184,34 @@ export function openIssueReportModal({ onFetchPreview, onSubmit } = {}) {
     });
     body.append(categoryLabel, categorySelect);
 
+    const quickTags = [
+      'Timed out / slow',
+      'API key / rate limit',
+      'OCR / snip issue',
+      'UI / overlay bug'
+    ];
+    let selectedTag = '';
+    const chipsWrap = document.createElement('div');
+    chipsWrap.className = 'sa-issue-chips';
+    const chipButtons = quickTags.map((tag) => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'sa-issue-chip';
+      chip.textContent = tag;
+      chip.addEventListener('click', () => {
+        if (selectedTag === tag) {
+          selectedTag = '';
+          chip.classList.remove('active');
+        } else {
+          selectedTag = tag;
+          chipButtons.forEach((btn) => btn.classList.toggle('active', btn === chip));
+        }
+      });
+      chipsWrap.appendChild(chip);
+      return chip;
+    });
+    body.appendChild(chipsWrap);
+
     const noteLabel = document.createElement('label');
     noteLabel.className = 'sa-modal-field-label';
     noteLabel.textContent = 'Description';
@@ -192,6 +220,23 @@ export function openIssueReportModal({ onFetchPreview, onSubmit } = {}) {
     noteTextarea.maxLength = 1000;
     noteTextarea.placeholder = 'Describe the issue or feedback...';
     body.append(noteLabel, noteTextarea);
+
+    const contactLabel = document.createElement('label');
+    contactLabel.className = 'sa-modal-field-label';
+    contactLabel.textContent = 'Contact (optional)';
+    const contactInput = document.createElement('input');
+    contactInput.type = 'text';
+    contactInput.className = 'sa-modal-input';
+    contactInput.maxLength = 120;
+    contactInput.placeholder = 'Email or Discord (only if you want a reply)';
+    body.append(contactLabel, contactInput);
+
+    const composeUserNote = () => {
+      const text = noteTextarea.value.trim();
+      if (selectedTag && text) return `[${selectedTag}] ${text}`;
+      if (selectedTag) return `[${selectedTag}]`;
+      return text;
+    };
 
     const privacyNote = document.createElement('p');
     privacyNote.className = 'sa-modal-privacy';
@@ -232,7 +277,8 @@ export function openIssueReportModal({ onFetchPreview, onSubmit } = {}) {
       try {
         const preview = await onFetchPreview?.({
           category: categorySelect.value,
-          userNote: noteTextarea.value.trim()
+          userNote: composeUserNote(),
+          contact: contactInput.value.trim()
         });
         cachedPreview = preview ? JSON.stringify(preview, null, 2) : '';
       } catch {
@@ -276,7 +322,7 @@ export function openIssueReportModal({ onFetchPreview, onSubmit } = {}) {
         await loadPreview();
       }
       try {
-        await navigator.clipboard.writeText(cachedPreview || noteTextarea.value.trim());
+        await navigator.clipboard.writeText(cachedPreview || composeUserNote());
         copyBtn.textContent = 'Copied!';
         setTimeout(() => { copyBtn.textContent = 'Copy details'; }, 1800);
       } catch {
@@ -286,25 +332,31 @@ export function openIssueReportModal({ onFetchPreview, onSubmit } = {}) {
     });
 
     confirmButton.addEventListener('click', async () => {
-      const userNote = noteTextarea.value.trim();
-      if (!userNote) {
-        errorLine.textContent = 'Please enter a short description before sending.';
+      const rawNote = noteTextarea.value.trim();
+      if (!selectedTag && rawNote.length < 10) {
+        errorLine.textContent = 'Pick a quick tag or enter at least 10 characters.';
         errorLine.style.display = 'block';
         noteTextarea.focus();
         return;
       }
+
+      const userNote = composeUserNote();
+      const contact = contactInput.value.trim();
 
       errorLine.style.display = 'none';
       confirmButton.disabled = true;
       cancelButton.disabled = true;
       noteTextarea.disabled = true;
       categorySelect.disabled = true;
+      contactInput.disabled = true;
+      chipButtons.forEach((btn) => { btn.disabled = true; });
       confirmButton.textContent = 'Sending...';
 
       try {
         const result = await onSubmit?.({
           category: categorySelect.value,
-          userNote
+          userNote,
+          contact
         });
 
         if (result?.success) {
@@ -317,6 +369,8 @@ export function openIssueReportModal({ onFetchPreview, onSubmit } = {}) {
         cancelButton.disabled = false;
         noteTextarea.disabled = false;
         categorySelect.disabled = false;
+        contactInput.disabled = false;
+        chipButtons.forEach((btn) => { btn.disabled = false; });
         confirmButton.textContent = 'Send report';
         errorLine.textContent = err?.message || 'Could not send report.';
         errorLine.style.display = 'block';

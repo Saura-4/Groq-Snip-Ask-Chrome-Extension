@@ -31,6 +31,7 @@ async function openStreamingResponse(url, options = {}, timeoutMs = STREAM_FIRST
 
     try {
         const response = await fetch(url, { ...options, signal: controller.signal });
+        clearTimeout(timeoutId);
         return {
             response,
             cleanup: () => {

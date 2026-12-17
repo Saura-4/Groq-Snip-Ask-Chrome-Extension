@@ -8,6 +8,7 @@ import { getProviderConfigForModel, getProviderStorageKeys } from '../models/pro
 import { buildGuestRequestPayload, buildGuestSystemPrompt } from '../guest/request.js';
 import { parseGuestResponse } from '../guest/response.js';
 import { getStorage } from '../core/storage.js';
+import { recordLastError } from '../core/error-reporter.js';
 import { redactSecrets } from '../ai/errors.js';
 
 const GUEST_TEXT_LIMIT = 4000;
@@ -418,6 +419,9 @@ export async function handleChatWindowModels(sendResponse) {
 
 export async function handleAIRequest(inputContent, type, explicitModel, sendResponse, ocrConfidence, explicitMode, signal = null, sourceBase64Image = null, ocrText = null) {
     let storage = null;
+    const startedAt = Date.now();
+    let trackedModel = explicitModel || null;
+    let trackedMode = explicitMode || null;
     try {
         storage = await getStorage([
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
@@ -426,6 +430,8 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
         setDynamicSnipaskModels(storage[SNIPASK_MODELS_CACHE_KEY] || null);
         const mode = explicitMode || storage.selectedMode || storage.interactionMode || 'short';
         const requestedModelName = explicitModel || storage.selectedModel || GUEST_DEFAULT_MODEL;
+        trackedModel = requestedModelName;
+        trackedMode = mode;
         const inGuestMode = await isGuestMode(storage);
         const modelName = requestedModelName;
         const usedOCR = type === 'text' && Boolean(sourceBase64Image);
@@ -542,12 +548,26 @@ export async function handleAIRequest(inputContent, type, explicitModel, sendRes
             base64Image: sourceBase64Image || (type === 'image' ? inputContent : null)
         });
     } catch (error) {
+        if (!error?.isCancelled) {
+            void recordLastError({
+                errorMessage: error?.message || String(error),
+                model: trackedModel,
+                mode: trackedMode,
+                requestKind: type === 'text' ? 'text' : 'vision',
+                elapsedMs: Date.now() - startedAt,
+                httpStatus: Number.isInteger(error?.status) ? error.status : (error?.isTimeout ? 0 : null),
+                source: 'snip-ai'
+            }, storage);
+        }
         sendResponse({ success: false, error: redactSecrets(error?.message || String(error), collectSecretCredentials(storage)) });
     }
 }
 
 export async function handleMultiImageRequest(images, explicitModel, textContext, sendResponse, explicitMode, signal = null, onDelta = null, ocrText = null) {
     let storage = null;
+    const startedAt = Date.now();
+    let trackedModel = explicitModel || null;
+    let trackedMode = explicitMode || null;
     try {
         storage = await getStorage([
             'interactionMode', 'customPrompt', 'selectedModel', 'selectedMode',
@@ -556,6 +576,8 @@ export async function handleMultiImageRequest(images, explicitModel, textContext
         setDynamicSnipaskModels(storage[SNIPASK_MODELS_CACHE_KEY] || null);
         const mode = explicitMode || storage.selectedMode || storage.interactionMode || 'short';
         const requestedModelName = explicitModel || storage.selectedModel || GUEST_DEFAULT_MODEL;
+        trackedModel = requestedModelName;
+        trackedMode = mode;
         const inGuestMode = await isGuestMode(storage);
         const modelName = requestedModelName;
 
@@ -670,6 +692,17 @@ export async function handleMultiImageRequest(images, explicitModel, textContext
             imageCount: images.length
         });
     } catch (error) {
+        if (!error?.isCancelled) {
+            void recordLastError({
+                errorMessage: error?.message || String(error),
+                model: trackedModel,
+                mode: trackedMode,
+                requestKind: 'vision',
+                elapsedMs: Date.now() - startedAt,
+                httpStatus: Number.isInteger(error?.status) ? error.status : (error?.isTimeout ? 0 : null),
+                source: 'snip-ai'
+            }, storage);
+        }
         sendResponse({ success: false, error: redactSecrets(error?.message || String(error), collectSecretCredentials(storage)) });
     }
 }

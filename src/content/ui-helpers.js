@@ -631,6 +631,16 @@ function showErrorToast(message, options = {}) {
                 border-radius: 6px; font-family: inherit; font-size: 12px; resize: vertical; outline: none;
             `;
 
+            const contactInput = document.createElement('input');
+            contactInput.type = 'text';
+            contactInput.maxLength = 120;
+            contactInput.placeholder = 'Email or Discord (optional, for a reply)';
+            contactInput.style.cssText = `
+                width: 100%; box-sizing: border-box; padding: 7px 10px; margin-bottom: 6px;
+                background: #101010; color: #ececec; border: 1px solid rgba(255,255,255,0.14);
+                border-radius: 6px; font-family: inherit; font-size: 12px; outline: none;
+            `;
+
             const privacyNote = document.createElement('div');
             privacyNote.textContent = 'No API keys, screenshots, prompts, or page URLs are sent.';
             privacyNote.style.cssText = 'font-size: 11px; color: #9e9e9e; margin-bottom: 6px;';
@@ -658,6 +668,7 @@ function showErrorToast(message, options = {}) {
                             type: 'error',
                             errorMessage: normalizedMessage,
                             userNote: textarea.value.trim(),
+                            contact: contactInput.value.trim(),
                             source,
                             model,
                             mode
@@ -732,6 +743,7 @@ function showErrorToast(message, options = {}) {
                 sendBtn.disabled = true;
                 cancelBtn.disabled = true;
                 textarea.disabled = true;
+                contactInput.disabled = true;
                 sendBtn.textContent = 'Sending...';
                 statusLine.style.display = 'none';
 
@@ -742,6 +754,7 @@ function showErrorToast(message, options = {}) {
                             type: 'error',
                             errorMessage: normalizedMessage,
                             userNote: textarea.value.trim(),
+                            contact: contactInput.value.trim(),
                             source,
                             model,
                             mode
@@ -763,6 +776,7 @@ function showErrorToast(message, options = {}) {
                     sendBtn.disabled = false;
                     cancelBtn.disabled = false;
                     textarea.disabled = false;
+                    contactInput.disabled = false;
                     sendBtn.textContent = 'Send report';
                     statusLine.textContent = `Could not send report: ${err?.message || 'Network error'}`;
                     statusLine.style.display = 'block';
@@ -771,7 +785,7 @@ function showErrorToast(message, options = {}) {
             });
 
             btnRow.append(sendBtn, cancelBtn, copyFallbackBtn);
-            actionContainer.append(textarea, privacyNote, detailsWrap, statusLine, btnRow);
+            actionContainer.append(textarea, contactInput, privacyNote, detailsWrap, statusLine, btnRow);
 
             requestAnimationFrame(() => textarea.focus());
         };
