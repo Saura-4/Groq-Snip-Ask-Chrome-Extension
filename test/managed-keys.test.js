@@ -784,7 +784,7 @@ test('Guest HARD_CAP and NETWORK_DAILY_LIMIT messages promote BYOK and Snip & As
     assert.equal(hardCapData.code, 'HARD_CAP');
     assert.equal(
         hardCapData.message,
-        'Daily Guest limit reached — shared free API quotas have tightened. Use Bring Your Own Key (BYOK) for higher limits, or skip setup with a $5 one-time Snip & Ask Key at sauravchourasia.me/snip-and-ask/#pricing.'
+        'Daily Guest limit reached. Add your own API key (BYOK), or grab a $5 one-time Snip & Ask Key in the popup for Gemini 4 frontier models, higher limits, no login & no expiry.'
     );
     assert.doesNotMatch(hardCapData.message, /free BYOK/i);
 
@@ -792,8 +792,10 @@ test('Guest HARD_CAP and NETWORK_DAILY_LIMIT messages promote BYOK and Snip & As
     assert.equal(networkCapRes.status, 429);
     const networkCapData = await networkCapRes.json();
     assert.equal(networkCapData.code, 'NETWORK_DAILY_LIMIT');
-    assert.match(networkCapData.message, /Bring Your Own Key \(BYOK\)/);
-    assert.match(networkCapData.message, /\$5 one-time Snip & Ask Key at sauravchourasia\.me\/snip-and-ask\/#pricing/);
+    assert.equal(
+        networkCapData.message,
+        'Guest capacity for this network is exhausted for today. Add your own API key (BYOK), or grab a $5 one-time Snip & Ask Key in the popup for Gemini 4 frontier models, higher limits, no login & no expiry.'
+    );
     assert.doesNotMatch(networkCapData.message, /free BYOK/i);
 });
 
@@ -1135,6 +1137,84 @@ test('managed Gemini requests attach model-specific thinkingConfig.thinkingLevel
                 assert.deepEqual(genConfig.thinkingConfig, { thinkingLevel: expectedThinkingLevel }, `${model} thinkingLevel mismatch`);
             }
         });
+    } finally {
+        globalThis.fetch = prevFetch;
+    }
+});
+
+test('Gemini thoughtsTokenCount is included in completion_tokens and billed at outputMicroUsdPerToken * MANAGED_MARKUP', async () => {
+    const db = createManagedDbMock();
+    const rawKey = 'snip_managed_thoughts_billing_key';
+    const keyHash = await sha256Hex(rawKey);
+    const startingCredits = 5_000_000;
+    db.keys.set(keyHash, {
+        key_hash: keyHash,
+        key_prefix: rawKey.slice(0, 8),
+        external_order_id: 'pay_thoughts_01',
+        status: 'active',
+        credits_microusd: startingCredits,
+        velocity_limit: 20,
+        total_requests: 0,
+        total_tokens: 0
+    });
+
+    const env = {
+        DB: db,
+        ALLOWED_EXTENSION_IDS: 'test-ext-id',
+        PAID_GEMINI_API_KEY: 'AIza_PAID_ONLY_KEY'
+    };
+
+    const model = 'gemini-4-hydrogen';
+    const pricing = MANAGED_MODEL_PRICING[model];
+    const promptTokenCount = 100;
+    const candidatesTokenCount = 200;
+    const thoughtsTokenCount = 300;
+    const expectedCompletionTokens = candidatesTokenCount + thoughtsTokenCount;
+    const expectedCostMicroUsd = Math.round(
+        (promptTokenCount * pricing.inputMicroUsdPerToken +
+            expectedCompletionTokens * pricing.outputMicroUsdPerToken) *
+        MANAGED_MARKUP
+    );
+
+    const prevFetch = globalThis.fetch;
+    try {
+        globalThis.fetch = async () => new Response(JSON.stringify({
+            candidates: [{
+                content: {
+                    parts: [
+                        { text: 'internal reasoning', thought: true },
+                        { text: 'Final answer' }
+                    ]
+                }
+            }],
+            usageMetadata: {
+                promptTokenCount,
+                candidatesTokenCount,
+                thoughtsTokenCount,
+                totalTokenCount: promptTokenCount + candidatesTokenCount + thoughtsTokenCount
+            }
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+
+        const res = await worker.fetch(new Request('https://worker.example.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Origin': 'chrome-extension://test-ext-id',
+                'X-Extension-Id': 'test-ext-id',
+                'Authorization': `Bearer ${rawKey}`
+            },
+            body: JSON.stringify({
+                model,
+                messages: [{ role: 'user', content: 'Think and answer' }]
+            })
+        }), env);
+
+        assert.equal(res.status, 200);
+        const body = await res.json();
+        assert.equal(body.choices[0].message.content, 'Final answer');
+        assert.equal(body.usage.prompt_tokens, promptTokenCount);
+        assert.equal(body.usage.completion_tokens, expectedCompletionTokens);
+        assert.equal(db.keys.get(keyHash).credits_microusd, startingCredits - expectedCostMicroUsd);
     } finally {
         globalThis.fetch = prevFetch;
     }
